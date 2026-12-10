@@ -37,6 +37,10 @@ public static class PermissionCatalog
         public const string RotatorMove = "rotator.move";
         public const string RotatorStop = "rotator.stop";
         public const string RotatorPark = "rotator.park";
+        public const string KeyerView = "keyer.view";
+        public const string KeyerSend = "keyer.send";
+        public const string KeyerSpeed = "keyer.speed";
+        public const string KeyerAbort = "keyer.abort";
         public const string UsersManage = "users.manage";
         public const string AuditView = "audit.view";
     }
@@ -74,6 +78,10 @@ public static class PermissionCatalog
         new(Keys.RotatorMove, "Rotators", "Move a rotator.", true),
         new(Keys.RotatorStop, "Rotators", "Stop a rotator.", true),
         new(Keys.RotatorPark, "Rotators", "Park a rotator.", true),
+        new(Keys.KeyerView, "CW keyers", "View a CW keyer and its state.", true),
+        new(Keys.KeyerSend, "CW keyers", "Send text and prosigns with a CW keyer.", true),
+        new(Keys.KeyerSpeed, "CW keyers", "Change CW keying speed.", true),
+        new(Keys.KeyerAbort, "CW keyers", "Immediately clear a CW keyer's transmit buffer.", true),
         new(Keys.UsersManage, "Administration", "Create users and manage direct grants."),
         new(Keys.AuditView, "Administration", "View security audit history.")
     ];

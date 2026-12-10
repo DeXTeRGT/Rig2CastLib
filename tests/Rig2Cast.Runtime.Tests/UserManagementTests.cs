@@ -69,6 +69,36 @@ public sealed class UserManagementTests
             Assert.Contains("user_permissions", tables);
             Assert.Contains("sessions", tables);
             Assert.Contains("audit_log", tables);
+            Assert.Contains("user_keyer_memories", tables);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task KeyerMemoriesAreStoredPerUserAndEmptySlotsRemainAvailable()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"rig2cast-memories-{Guid.NewGuid():N}");
+        try
+        {
+            UserDatabase database = new(Path.Combine(directory, "users.db"));
+            await database.InitializeAsync();
+            UserAccount first = await database.CreateUserAsync("first", "First", "hash", false);
+            UserAccount second = await database.CreateUserAsync("second", "Second", "hash", false);
+
+            await database.SetKeyerMemoriesAsync(first.Id,
+                ["CQ CQ DE YO3HEX", "TU <SK>", "", "AGN?", "", ""]);
+
+            IReadOnlyList<string> firstMemories = await database.GetKeyerMemoriesAsync(first.Id);
+            IReadOnlyList<string> secondMemories = await database.GetKeyerMemoriesAsync(second.Id);
+            Assert.Equal(6, firstMemories.Count);
+            Assert.Equal("CQ CQ DE YO3HEX", firstMemories[0]);
+            Assert.Equal("TU <SK>", firstMemories[1]);
+            Assert.Equal("", firstMemories[2]);
+            Assert.All(secondMemories, Assert.Empty);
         }
         finally
         {

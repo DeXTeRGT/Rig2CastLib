@@ -1,0 +1,27 @@
+{
+  "Keyers": [
+    {
+      "Id": "main-keyer",
+      "DisplayName": "Main CW Keyer",
+      "Enabled": true,
+      "AutoConnect": true,
+      "AllowControl": true,
+      "ModelId": "k1el.winkey",
+      "Transport": "Tcp",
+      "TcpHost": "192.168.1.120",
+      "TcpPort": 5001,
+      "DefaultWpm": 25,
+      "HostBufferingEnabled": true,
+      "ExtraBuffering": 2,
+      "ContestSpacingEnabled": true,
+      "Weighting": 50,
+      "DahToDitRatio": 50,
+      "KeyingCompensationMilliseconds": 0,
+      "FirstExtensionMilliseconds": 0,
+      "ResponseTimeoutMilliseconds": 2000,
+      "Settings": {
+        "resetDelayMilliseconds": "500"
+      }
+    }
+  ]
+}

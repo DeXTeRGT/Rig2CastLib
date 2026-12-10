@@ -28,6 +28,9 @@ let stationStatus = null,
     waterfallLastRowAt = 0,
     rotatorStatuses = [],
     rotatorPollTimer = null,
+    keyerStatuses = [],
+    keyerPollTimer = null,
+    keyerMemories = ['', '', '', '', '', ''],
     authenticationEnabled = false,
     currentUser = null,
     stationSession = null,
@@ -533,6 +536,7 @@ async function bootstrap() {
     if (hasPermission('spectrum.view')) await initializeSpectrumLevels();
     if (hasPermission('radio.view')) await refreshRadioPowerState();
     await initializeRotators(!!presentation?.showRotatorGui && hasAnyResourcePermission('rotator.view'));
+    await initializeKeyers(hasAnyResourcePermission('keyer.view'));
     applyPermissionPresentation();
 }
 
@@ -976,6 +980,7 @@ function renderSnapshot(rebuild = true) {
     renderDsp(c, s, writes);
     renderReceiver(c, s, writes);
     applyModeAvailability(c, s.mode, writes);
+    renderKeyers();
     setBusy(false);
     applyPermissionPresentation()
 }
@@ -1839,6 +1844,7 @@ function renderOffline() {
         $(`operator-tuning-motion-${vfo}`).style.transform = '';
         dualDialRotation[vfo] = 0
     }
+    renderKeyers();
     setBusy(false)
 }
 
@@ -2015,6 +2021,171 @@ async function sendRotatorCommand(id, action, method = 'POST', body = null) {
     }
 }
 
+async function initializeKeyers(visible) {
+    if (!visible) return;
+    const configuration = await api('/keyers/configuration');
+    keyerStatuses = (configuration.keyers || []).filter(item => hasPermission('keyer.view', item.id));
+    if (!keyerStatuses.length) return;
+    if (authenticationEnabled) await refreshKeyerMemories();
+    const dashboard = $('operator-dashboard');
+    dashboard.querySelectorAll(':scope > [data-keyer-id]').forEach(card => card.remove());
+    dashboard.insertAdjacentHTML('beforeend', keyerStatuses.map(renderKeyerCard).join(''));
+    keyerStatuses.forEach((item, index) => {
+        defaultDashboardLayout[`keyer:${item.id}`] = { order: 9 + index, span: keyerStatuses.length === 1 ? 6 : 6 }
+    });
+    initializeKeyerCards();
+    operatorLayoutController = initializeDashboardLayout(dashboard, dashboardLayoutKey, defaultDashboardLayout);
+    renderKeyers();
+    keyerPollTimer = setInterval(refreshKeyers, 500)
+}
+
+function renderKeyerCard(item) {
+    const id = esc(item.id), name = esc(item.displayName || item.id);
+    const prosigns = ['AR', 'AS', 'BT', 'KN', 'SK'];
+    return `<section class="operator-card keyer-unit-card" data-card="${esc(`keyer:${item.id}`)}" data-keyer-id="${id}" aria-label="${name} controls">
+      <div class="operator-card-heading"><span data-role="name">${name}</span><strong data-role="connection">OFFLINE</strong></div>
+      <div class="keyer-status-strip"><span data-role="protocol">WINKEY</span><span data-role="mode">CW MODE REQUIRED</span><span data-role="activity">IDLE</span><span data-role="buffer">BUFFER READY</span></div>
+      <div class="keyer-speed-row"><label>SPEED <input data-role="speed" type="number" min="5" max="99" step="1"><span>WPM</span></label><button data-action="speed" type="button">SET SPEED</button></div>
+      <label class="keyer-message-label">MESSAGE<textarea data-role="message" rows="4" maxlength="80" placeholder="CQ CQ DE ..."></textarea></label>
+      <div class="keyer-prosigns" aria-label="Insert prosign">${prosigns.map(value => `<button type="button" data-prosign="${value}">&lt;${value}&gt;</button>`).join('')}</div>
+      <div class="keyer-memory-heading"><span>PERSONAL MEMORIES</span><button data-action="edit-memories" type="button">EDIT</button></div>
+      <div class="keyer-memory-buttons" aria-label="Personal CW message memories">${Array.from({ length: 6 }, (_, index) => `<button type="button" data-memory-slot="${index}">M${index + 1}</button>`).join('')}</div>
+      <div class="keyer-actions"><button class="keyer-send" data-action="send" type="button">SEND CW</button><button class="keyer-abort" data-action="abort" type="button">ABORT</button></div>
+      <p class="operator-ptt-note">Use &lt;XX&gt; for any two-letter prosign. Maximum encoded message: 80 bytes.</p>
+      <p class="operator-ptt-note warning" data-role="error"></p>
+    </section>`
+}
+
+function keyerCard(id) { return dashboardCards($('operator-dashboard')).find(card => card.dataset.keyerId === id) }
+function keyerPart(card, role) { return card.querySelector(`[data-role="${role}"]`) }
+
+function initializeKeyerCards() {
+    for (const card of dashboardCards($('operator-dashboard')).filter(card => card.dataset.keyerId)) {
+        const id = card.dataset.keyerId, message = keyerPart(card, 'message');
+        card.querySelectorAll('[data-prosign]').forEach(button => button.onclick = () => {
+            const insertion = `<${button.dataset.prosign}>`, start = message.selectionStart ?? message.value.length, end = message.selectionEnd ?? start;
+            message.setRangeText(insertion, start, end, 'end');
+            message.focus()
+        });
+        card.querySelector('[data-action="speed"]').onclick = () => sendKeyerSpeed(id, Number(keyerPart(card, 'speed').value));
+        card.querySelector('[data-action="send"]').onclick = () => sendKeyerMessage(id, message.value);
+        card.querySelector('[data-action="abort"]').onclick = () => sendKeyerAbort(id);
+        card.querySelector('[data-action="edit-memories"]').onclick = openKeyerMemoryEditor;
+        card.querySelectorAll('[data-memory-slot]').forEach(button => button.onclick = () =>
+            sendKeyerMessage(id, keyerMemories[Number(button.dataset.memorySlot)] || ''))
+    }
+}
+
+function parseCwMessage(value) {
+    const tokens = [], pattern = /<([A-Za-z]{2})>/g;
+    let position = 0, match;
+    while ((match = pattern.exec(value)) !== null) {
+        if (match.index > position) tokens.push({ type: 'text', value: value.slice(position, match.index) });
+        tokens.push({ type: 'prosign', value: match[1] });
+        position = pattern.lastIndex
+    }
+    if (position < value.length) tokens.push({ type: 'text', value: value.slice(position) });
+    if (tokens.some(token => token.type === 'text' && /[<>]/.test(token.value))) throw new Error('A prosign must use exactly two letters, for example <AR>.');
+    if (!tokens.length) throw new Error('Enter CW text or a prosign first.');
+    return tokens
+}
+
+async function sendKeyerSpeed(id, wordsPerMinute) {
+    await run(async () => { await api(`/keyers/${encodeURIComponent(id)}/speed`, { method: 'PUT', body: JSON.stringify({ wordsPerMinute }) }); await refreshKeyers() }, `CW keyer ${id} set to ${wordsPerMinute} WPM.`)
+}
+async function sendKeyerMessage(id, value) {
+    let tokens;
+    try { tokens = parseCwMessage(value) } catch (error) { status('CW message invalid', error.message, 'error'); return }
+    await run(async () => { await api(`/keyers/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify({ tokens }) }); await refreshKeyers() }, `CW message queued on ${id}.`)
+}
+async function sendKeyerAbort(id) {
+    await run(async () => { await api(`/keyers/${encodeURIComponent(id)}/abort`, { method: 'POST' }); await refreshKeyers() }, `CW buffer cleared on ${id}.`)
+}
+async function refreshKeyers() {
+    try { keyerStatuses = (await api('/keyers')).filter(item => hasPermission('keyer.view', item.id)); renderKeyers() }
+    catch (error) { log(`CW keyer: ${error.message}`, 'WARN') }
+}
+
+async function refreshKeyerMemories() {
+    const response = await api('/keyer-memories');
+    keyerMemories = Array.from({ length: 6 }, (_, index) => String(response.memories?.[index] || ''))
+}
+
+function openKeyerMemoryEditor() {
+    $('keyer-memory-fields').innerHTML = keyerMemories.map((content, index) =>
+        `<label>M${index + 1}<textarea data-memory-editor="${index}" rows="3" maxlength="80" placeholder="Empty memory">${esc(content)}</textarea></label>`).join('');
+    $('keyer-memory-error').hidden = true;
+    $('keyer-memory-modal').hidden = false;
+    document.body.classList.add('modal-open');
+    requestAnimationFrame(() => $('keyer-memory-fields').querySelector('textarea')?.focus())
+}
+
+function closeKeyerMemoryEditor() {
+    $('keyer-memory-modal').hidden = true;
+    if ($('confirmation-modal').hidden && $('admin-modal').hidden) document.body.classList.remove('modal-open')
+}
+
+async function saveKeyerMemories(event) {
+    event.preventDefault();
+    const memories = Array.from({ length: 6 }, (_, index) =>
+        $('keyer-memory-fields').querySelector(`[data-memory-editor="${index}"]`).value.trim());
+    try {
+        await api('/keyer-memories', { method: 'PUT', body: JSON.stringify({ memories }) });
+        keyerMemories = memories;
+        closeKeyerMemoryEditor();
+        renderKeyers();
+        log('Personal CW memories saved.')
+    } catch (error) {
+        $('keyer-memory-error').textContent = error.message;
+        $('keyer-memory-error').hidden = false
+    }
+}
+
+function renderKeyers() {
+    const radioMode = snapshot?.state?.mode;
+    const cwMode = radioMode === 'Cw' || radioMode === 'CwReverse';
+    const stationWritable = snapshot?.authorization?.canControl === true;
+    for (const item of keyerStatuses) {
+        const card = keyerCard(item.id);
+        if (!card) continue;
+        keyerPart(card, 'name').textContent = item.displayName.toUpperCase();
+        const connection = keyerPart(card, 'connection');
+        connection.textContent = item.connected ? 'CONNECTED' : 'OFFLINE';
+        connection.classList.toggle('online', item.connected);
+        keyerPart(card, 'protocol').textContent = item.protocolVersion ? `WINKEY ${item.protocolVersion}` : 'WINKEY';
+        const mode = keyerPart(card, 'mode');
+        mode.textContent = cwMode ? (radioMode === 'CwReverse' ? 'CWR' : 'CWU') : 'CW MODE REQUIRED';
+        mode.classList.toggle('active', cwMode);
+        mode.classList.toggle('warning', !cwMode);
+        card.classList.toggle('keyer-mode-disabled', !cwMode);
+        keyerPart(card, 'activity').textContent = item.status?.busy ? 'KEYING' : 'IDLE';
+        keyerPart(card, 'activity').classList.toggle('active', !!item.status?.busy);
+        keyerPart(card, 'buffer').textContent = item.status?.bufferAlmostFull ? 'BUFFER HIGH' : 'BUFFER READY';
+        keyerPart(card, 'buffer').classList.toggle('warning', !!item.status?.bufferAlmostFull);
+        keyerPart(card, 'error').textContent = item.error || '';
+        const speed = keyerPart(card, 'speed');
+        if (document.activeElement !== speed) speed.value = item.wordsPerMinute;
+        speed.min = item.capabilities?.minimumWpm ?? 5;
+        speed.max = item.capabilities?.maximumWpm ?? 99;
+        const canSpeed = cwMode && stationWritable && item.connected && item.allowControl && hasPermission('keyer.speed', item.id);
+        const canSend = cwMode && stationWritable && item.connected && item.allowControl && hasPermission('keyer.send', item.id);
+        const canAbort = stationWritable && item.connected && item.allowControl && hasPermission('keyer.abort', item.id);
+        speed.disabled = !canSpeed;
+        card.querySelector('[data-action="speed"]').disabled = !canSpeed;
+        keyerPart(card, 'message').disabled = !canSend;
+        card.querySelectorAll('[data-prosign]').forEach(button => button.disabled = !canSend);
+        card.querySelector('[data-action="send"]').disabled = !canSend || !!item.status?.bufferAlmostFull;
+        card.querySelector('[data-action="abort"]').disabled = !canAbort;
+        card.querySelector('[data-action="edit-memories"]').hidden = !authenticationEnabled;
+        card.querySelectorAll('[data-memory-slot]').forEach(button => {
+            const content = keyerMemories[Number(button.dataset.memorySlot)] || '';
+            button.title = content;
+            button.disabled = !canSend || content.length === 0;
+            button.hidden = !authenticationEnabled
+        })
+    }
+}
+
 const dashboardLayoutKey = 'rig2castOperatorLayoutV3';
 const rotatorLayoutKey = 'rig2castRotatorLayoutV2';
 const defaultDashboardLayout = {
@@ -2067,9 +2238,14 @@ function saveDashboardLayout(dashboard = $('operator-dashboard'), storageKey = d
     localStorage.setItem(storageKey, JSON.stringify(layout))
 }
 
+const dashboardDragStates = new WeakMap();
+
 function initializeDashboardLayout(dashboard, storageKey, defaults) {
-    let draggedCard = null;
+    const dragState = dashboardDragStates.get(dashboard) || { card: null };
+    dashboardDragStates.set(dashboard, dragState);
     for (const card of dashboardCards(dashboard)) {
+        if (card.dataset.layoutInitialized === 'true') continue;
+        card.dataset.layoutInitialized = 'true';
         const tools = document.createElement('div');
         tools.className = 'card-layout-tools';
         tools.innerHTML = `<button class="card-drag-handle" type="button" aria-label="Move ${esc(card.getAttribute('aria-label') || card.dataset.card)}" title="Drag to reorder">⠿</button><button class="card-resize-handle" type="button" aria-label="Resize ${esc(card.getAttribute('aria-label') || card.dataset.card)}" title="Drag horizontally to resize">↔</button>`;
@@ -2081,12 +2257,12 @@ function initializeDashboardLayout(dashboard, storageKey, defaults) {
         drag.addEventListener('pointerup', () => { card.draggable = false });
         card.addEventListener('dragstart', event => {
             if (!dashboard.classList.contains('layout-editing')) return event.preventDefault();
-            draggedCard = card;
+            dragState.card = card;
             card.classList.add('layout-dragging');
             event.dataTransfer.effectAllowed = 'move'
         });
         card.addEventListener('dragover', event => {
-            if (!draggedCard || draggedCard === card) return;
+            if (!dragState.card || dragState.card === card) return;
             event.preventDefault();
             const bounds = card.getBoundingClientRect();
             card.dataset.dropPosition = event.clientX >= bounds.left + bounds.width / 2 ? 'after' : 'before';
@@ -2099,19 +2275,19 @@ function initializeDashboardLayout(dashboard, storageKey, defaults) {
         card.addEventListener('drop', event => {
             event.preventDefault();
             card.classList.remove('layout-drop-target');
-            if (!draggedCard || draggedCard === card) return;
+            if (!dragState.card || dragState.card === card) return;
             const cards = dashboardCards(dashboard).sort((left, right) =>
                 Number(left.style.getPropertyValue('--card-order')) - Number(right.style.getPropertyValue('--card-order')));
-            const reordered = cards.filter(item => item !== draggedCard);
+            const reordered = cards.filter(item => item !== dragState.card);
             const targetIndex = reordered.indexOf(card);
             const insertionIndex = targetIndex + (card.dataset.dropPosition === 'after' ? 1 : 0);
-            reordered.splice(insertionIndex, 0, draggedCard);
+            reordered.splice(insertionIndex, 0, dragState.card);
             reordered.forEach((item, index) => item.style.setProperty('--card-order', index + 1));
             delete card.dataset.dropPosition;
             saveDashboardLayout(dashboard, storageKey)
         });
         card.addEventListener('dragend', () => {
-            draggedCard = null;
+            dragState.card = null;
             card.draggable = false;
             dashboardCards(dashboard).forEach(item => {
                 item.classList.remove('layout-dragging', 'layout-drop-target');
@@ -2154,7 +2330,7 @@ function initializeDashboardLayout(dashboard, storageKey, defaults) {
     }
 }
 
-const operatorLayoutController = initializeDashboardLayout($('operator-dashboard'), dashboardLayoutKey, defaultDashboardLayout);
+let operatorLayoutController = initializeDashboardLayout($('operator-dashboard'), dashboardLayoutKey, defaultDashboardLayout);
 let rotatorLayoutController = null;
 
 function initializeRotatorDashboardLayout() {
@@ -2171,7 +2347,8 @@ function layoutControllers() {
 }
 
 function activeLayoutController() {
-    return $('rotator-workspace').hidden ? operatorLayoutController : (rotatorLayoutController || operatorLayoutController)
+    if (!$('rotator-workspace').hidden) return rotatorLayoutController || operatorLayoutController;
+    return operatorLayoutController
 }
 
 function setLayoutEditing(editing) {
@@ -2321,6 +2498,18 @@ $('confirmation-dialog').addEventListener('keydown', event => {
     } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
         first.focus()
+    }
+});
+$('keyer-memory-form').addEventListener('submit', saveKeyerMemories);
+$('keyer-memory-close').addEventListener('click', closeKeyerMemoryEditor);
+$('keyer-memory-cancel').addEventListener('click', closeKeyerMemoryEditor);
+$('keyer-memory-modal').addEventListener('pointerdown', event => {
+    if (event.target === $('keyer-memory-modal')) closeKeyerMemoryEditor()
+});
+$('keyer-memory-modal').addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        closeKeyerMemoryEditor()
     }
 });
 $('waterfall-toggle').addEventListener('click', () => {

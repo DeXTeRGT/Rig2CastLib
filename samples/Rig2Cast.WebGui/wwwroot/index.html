@@ -179,6 +179,17 @@
       </section>
     </main>
   </div>
+  <div id="keyer-memory-modal" class="keyer-memory-backdrop" hidden>
+    <section class="keyer-memory-dialog" role="dialog" aria-modal="true" aria-labelledby="keyer-memory-title">
+      <header><div><span class="confirmation-eyebrow">PERSONAL CW MEMORIES</span><h2 id="keyer-memory-title">Edit message memories</h2></div><button id="keyer-memory-close" type="button">CLOSE</button></header>
+      <p>These six messages belong to your user account. Use &lt;AR&gt;, &lt;SK&gt;, or another two-letter prosign where needed.</p>
+      <form id="keyer-memory-form">
+        <div id="keyer-memory-fields" class="keyer-memory-fields"></div>
+        <p id="keyer-memory-error" class="login-error" role="alert" hidden></p>
+        <div class="keyer-memory-actions"><button id="keyer-memory-cancel" type="button">CANCEL</button><button class="keyer-memory-save" type="submit">SAVE MEMORIES</button></div>
+      </form>
+    </section>
+  </div>
   <div id="confirmation-modal" class="confirmation-backdrop" hidden>
     <div id="confirmation-dialog" class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message" tabindex="-1">
       <span class="confirmation-eyebrow">RIG2CAST CONFIRMATION</span>

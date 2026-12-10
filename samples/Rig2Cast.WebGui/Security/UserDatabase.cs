@@ -5,7 +5,7 @@ namespace Rig2Cast.WebGui.Security;
 
 public sealed partial class UserDatabase(string databasePath)
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
     public string DatabasePath { get; } = Path.GetFullPath(databasePath);
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -34,6 +34,12 @@ public sealed partial class UserDatabase(string databasePath)
         {
             throw new InvalidOperationException(
                 $"User database schema version {stored} is newer than supported version {CurrentSchemaVersion}.");
+        }
+        else if (Convert.ToInt32(stored, CultureInfo.InvariantCulture) < CurrentSchemaVersion)
+        {
+            await ExecuteAsync(connection,
+                $"UPDATE schema_info SET version = {CurrentSchemaVersion} WHERE id = 1;",
+                cancellationToken, transaction).ConfigureAwait(false);
         }
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -93,6 +99,14 @@ public sealed partial class UserDatabase(string databasePath)
         );
         CREATE INDEX IF NOT EXISTS ix_sessions_user_id ON sessions(user_id);
         CREATE INDEX IF NOT EXISTS ix_sessions_expires_utc ON sessions(expires_utc);
+
+        CREATE TABLE IF NOT EXISTS user_keyer_memories (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 6),
+            content TEXT NOT NULL,
+            updated_utc TEXT NOT NULL,
+            PRIMARY KEY (user_id, slot)
+        );
 
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

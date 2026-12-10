@@ -426,6 +426,18 @@ public sealed class RadioWebHost : IAsyncDisposable
     };
 
     private IRadioSession Session(string radioId, string clientId) => GetAttachment(radioId, clientId).Session;
+    public ValueTask<RadioSnapshot> GetSnapshotForClientAsync(string clientId, CancellationToken ct)
+    {
+        _registryGate.Wait(ct);
+        try
+        {
+            foreach (RadioEntry entry in _radios.Values)
+                if (entry.Attachments.TryGetValue(clientId, out ClientAttachment? attachment))
+                    return attachment.Session.GetSnapshotAsync(ct);
+            throw new UnauthorizedAccessException("This browser is not attached to the station radio.");
+        }
+        finally { _registryGate.Release(); }
+    }
     public ValueTask<RadioSnapshot> GetSnapshotAsync(string radioId, string clientId, CancellationToken ct) => Session(radioId, clientId).GetSnapshotAsync(ct);
     public async Task<RadioSnapshot> RefreshAsync(string radioId, string clientId, CancellationToken ct) { IRadioSession session = Session(radioId, clientId); await session.RefreshStateAsync(ct); return await session.GetSnapshotAsync(ct); }
     public ValueTask SetFrequencyAsync(string radioId, string clientId, VfoId vfo, long value, CancellationToken ct)

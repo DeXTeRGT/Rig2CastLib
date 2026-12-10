@@ -4,6 +4,7 @@ using Rig2Cast.Abstractions.Controls;
 using Rig2Cast.Abstractions.Meters;
 using Rig2Cast.Abstractions.Radios;
 using Rig2Cast.Rotators;
+using Rig2Cast.Keyers;
 using Rig2Cast.WebGui;
 using Rig2Cast.WebGui.Security;
 
@@ -29,6 +30,8 @@ builder.Services.AddSingleton<RadioWebHost>();
 builder.Services.AddHostedService<StationStartupService>();
 builder.Services.AddSingleton<RotatorWebHost>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<RotatorWebHost>());
+builder.Services.AddSingleton<KeyerWebHost>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<KeyerWebHost>());
 builder.Services.AddSingleton<GhostLinkAudioCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<GhostLinkAudioCoordinator>());
 builder.Services.AddSingleton<SpectrumStreamService>();
@@ -236,6 +239,43 @@ api.MapPost("/rotators/{id}/stop", async (string id, RotatorWebHost host, Cancel
 api.MapPost("/rotators/{id}/park", async (string id, RotatorWebHost host, CancellationToken ct) =>
 { await host.ParkAsync(id, ct); return Results.NoContent(); })
     .RequireRigPermission(PermissionCatalog.Keys.RotatorPark, "id").RequireStationOwner();
+api.MapGet("/keyers/configuration", (KeyerWebHost host) => host.GetConfiguration())
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerView);
+api.MapGet("/keyers", (KeyerWebHost host) => host.GetKeyers())
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerView);
+api.MapGet("/keyers/{id}", (string id, KeyerWebHost host) => host.GetKeyer(id))
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerView, "id");
+api.MapGet("/keyer-memories", async (HttpContext context, UserDatabase database,
+    PermissionAuthorizationService authorization, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.KeyerView, cancellationToken: ct);
+    if (user is null) return Results.BadRequest(new { error = "Per-user CW memories require user management." });
+    return Results.Ok(new { memories = await database.GetKeyerMemoriesAsync(user.Id, ct) });
+});
+api.MapPut("/keyer-memories", async (KeyerMemoriesRequest body, HttpContext context,
+    UserDatabase database, PermissionAuthorizationService authorization, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.KeyerView, cancellationToken: ct);
+    if (user is null) return Results.BadRequest(new { error = "Per-user CW memories require user management." });
+    await database.SetKeyerMemoriesAsync(user.Id, body.Memories, ct);
+    return Results.NoContent();
+});
+api.MapPut("/keyers/{id}/speed", async (string id, KeyerSpeedRequest body, KeyerWebHost host, CancellationToken ct) =>
+{ await host.SetSpeedAsync(id, body.WordsPerMinute, ct); return Results.NoContent(); })
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerSpeed, "id").RequireStationOwner();
+api.MapPost("/keyers/{id}/send", async (string id, KeyerSendRequest body, HttpContext context,
+    KeyerWebHost host, RadioWebHost radio, CancellationToken ct) =>
+{
+    RadioSnapshot snapshot = await radio.GetSnapshotForClientAsync(ApiClientIdentity.Require(context), ct);
+    await host.SendAsync(id, body, snapshot.State.Mode, ct);
+    return Results.NoContent();
+})
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerSend, "id").RequireStationOwner();
+api.MapPost("/keyers/{id}/abort", async (string id, KeyerWebHost host, CancellationToken ct) =>
+{ await host.AbortAsync(id, ct); return Results.NoContent(); })
+    .RequireRigPermission(PermissionCatalog.Keys.KeyerAbort, "id").RequireStationOwner();
 api.MapPost("/radios/connect", async (ConnectRequest request, HttpContext context, RadioWebHost host,
     PermissionAuthorizationService authorization, StationSessionCoordinator sessions, CancellationToken ct) =>
 {

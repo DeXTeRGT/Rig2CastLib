@@ -21,9 +21,34 @@
     "DatabasePath": "rig2cast-users.db",
     "SessionHours": 12,
   },
+  "Keyers": [
+    {
+      "Id": "main-keyer",
+      "DisplayName": "Main CW Keyer",
+      "Enabled": true,
+      "AutoConnect": true,
+      "AllowControl": true,
+      "ModelId": "k1el.winkey",
+      "Transport": "Tcp",
+      "TcpHost": "192.168.0.68",
+      "TcpPort": 9003,
+      "DefaultWpm": 25,
+	  "HostBufferingEnabled": true,
+      "ExtraBuffering": 2,
+	  "ContestSpacingEnabled": true,
+	  "Weighting": 55,
+	  "DahToDitRatio": 50,
+	  "KeyingCompensationMilliseconds": 0,
+	  "FirstExtensionMilliseconds": 0,
+      "ResponseTimeoutMilliseconds": 2000,
+      "Settings": {
+        "resetDelayMilliseconds": "500"
+      }
+    }
+  ],
   "Spectrum": {
     "Enabled": true,
-    "SourceHost": "192.168.0.39",
+    "SourceHost": "192.168.0.47",
     "UdpPort": 51235,
     "HelloIntervalSeconds": 2,
     "MaximumFramesPerSecond": 30,

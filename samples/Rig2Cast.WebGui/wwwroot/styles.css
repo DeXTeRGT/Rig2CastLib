@@ -328,6 +328,47 @@ body.modal-open { overflow: hidden }
 .rotator-unit-card:is([data-layout-span="3"],[data-layout-span="4"],[data-layout-span="5"],[data-layout-span="6"],[data-layout-span="7"]) .rotator-unit-body { grid-template-columns: 1fr }
 @media(max-width:920px) { .rotator-unit-body { grid-template-columns: 1fr }.rotator-workspace-header { align-items: stretch; flex-direction: column }.rotator-workspace-header label { width: 100% } }
 
+.keyer-dashboard { align-items: start }
+.keyer-unit-card { display: grid; gap: 16px; min-height: 360px }
+.keyer-status-strip { display: flex; flex-wrap: wrap; gap: 8px }
+.keyer-status-strip span { padding: 5px 9px; border: 1px solid #2c3944; border-radius: 999px; color: #7f91a0; font-size: 10px; letter-spacing: .1em }
+.keyer-status-strip span.active { border-color: #2bb9c9; color: #72e5ef; background: #10272c }
+.keyer-status-strip span.warning { border-color: #a06f1b; color: #ffbd4a; background: #2b2110 }
+.keyer-speed-row { display: flex; align-items: center; gap: 10px }
+.keyer-speed-row label { display: grid; grid-template-columns: auto minmax(70px,110px) auto; align-items: center; gap: 9px; margin: 0; color: #748291; font-size: 10px; letter-spacing: .1em }
+.keyer-speed-row input { box-sizing: border-box; width: 100%; height: 42px; padding: 10px; border: 1px solid #33414d; border-radius: 7px; background: #0b1116; color: #70e6f0; font: 700 17px ui-monospace,monospace }
+.keyer-speed-row button,.keyer-prosigns button,.keyer-actions button { padding: 10px 13px; border: 1px solid #33414d; border-radius: 7px; background: #141d24; color: #c9d7e0; font-weight: 700 }
+.keyer-speed-row button { box-sizing: border-box; height: 42px }
+.keyer-message-label { display: grid; gap: 7px; color: #748291; font-size: 10px; letter-spacing: .1em }
+.keyer-message-label textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 100px; padding: 12px; border: 1px solid #33414d; border-radius: 8px; background: #0b1116; color: #d8e6ed; font: 600 16px/1.5 ui-monospace,monospace; text-transform: uppercase }
+.keyer-prosigns,.keyer-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.keyer-memory-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #748291; font-size: 10px; letter-spacing: .1em }
+.keyer-memory-heading button { height: 30px; padding: 4px 10px; border-color: #33414d; color: #9bafbc; background: #111a21; font-size: 10px; font-weight: 700 }
+.keyer-memory-buttons { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 7px }
+.keyer-memory-buttons button { min-width: 0; padding: 8px 4px; border: 1px solid #316470; border-radius: 7px; color: #7ce6ef; background: #102329; font-weight: 800 }
+.keyer-unit-card:is([data-layout-span="3"],[data-layout-span="4"]) .keyer-memory-buttons { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.keyer-actions { margin-top: auto }
+.keyer-actions .keyer-send { flex: 1; border-color: #188c9a; color: #70e6f0; background: #0e262b }
+.keyer-actions .keyer-abort { border-color: #81333b; color: #ff8c96; background: #2a1418 }
+.keyer-unit-card button:disabled,.keyer-unit-card input:disabled,.keyer-unit-card textarea:disabled { opacity: .42; cursor: not-allowed }
+.keyer-unit-card.keyer-mode-disabled .keyer-speed-row,
+.keyer-unit-card.keyer-mode-disabled .keyer-message-label,
+.keyer-unit-card.keyer-mode-disabled .keyer-prosigns,
+.keyer-unit-card.keyer-mode-disabled .keyer-send { opacity: .58 }
+
+.keyer-memory-backdrop { position: fixed; inset: 0; z-index: 10600; padding: 22px; background: rgba(2,6,10,.88); backdrop-filter: blur(6px); display: grid; place-items: center }
+.keyer-memory-backdrop[hidden] { display: none }
+.keyer-memory-dialog { width: min(760px,100%); max-height: calc(100vh - 44px); overflow-y: auto; padding: 24px; border: 1px solid #36506a; border-radius: 14px; background: linear-gradient(145deg,#111a23,#091016); box-shadow: 0 28px 90px rgba(0,0,0,.7) }
+.keyer-memory-dialog > header { display: flex; align-items: start; justify-content: space-between; gap: 20px }
+.keyer-memory-dialog h2 { margin: 7px 0 0; font-size: 22px }
+.keyer-memory-dialog > p { margin: 14px 0 20px; color: #8799a7; line-height: 1.5 }
+.keyer-memory-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 13px }
+.keyer-memory-fields label { margin: 0; color: #8093a4; font-size: 10px; letter-spacing: .1em }
+.keyer-memory-fields textarea { box-sizing: border-box; width: 100%; min-height: 82px; resize: vertical; padding: 10px 12px; border: 1px solid #31485c; border-radius: 7px; color: #d9edf3; background: #091117; font: 600 14px/1.45 ui-monospace,monospace; text-transform: uppercase }
+.keyer-memory-actions { margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px }
+.keyer-memory-save { border-color: #318195; color: #8bedf7; background: #12303a; font-weight: 800 }
+@media(max-width:640px) { .keyer-memory-fields { grid-template-columns: 1fr } }
+
 .operator-tuning-card:is([data-layout-span="3"],[data-layout-span="4"],[data-layout-span="5"]) .dual-tuning-grid { grid-template-columns: 1fr }
 .operator-band-card:is([data-layout-span="3"],[data-layout-span="4"],[data-layout-span="5"]) .band-buttons { grid-template-columns: repeat(3,minmax(54px,1fr)) }
 .operator-receiver-card:is([data-layout-span="3"],[data-layout-span="4"]) .operator-receiver-choices { grid-template-columns: 1fr }

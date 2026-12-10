@@ -14,6 +14,7 @@ public sealed class StationConfiguration
     public StationUserManagement UserManagement { get; set; } = new();
     public StationPresentation Presentation { get; set; } = new();
     public List<StationRotator> Rotators { get; set; } = [];
+    public List<StationKeyer> Keyers { get; set; } = [];
     public StationRemoteFrequencyPolicy RemoteFrequencyPolicy { get; set; } = new();
     public bool IsLocked => Station.Locked;
 
@@ -117,6 +118,35 @@ public sealed class StationConfiguration
             if (Rotators.Select(rotator => rotator.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Rotators.Count)
                 throw new InvalidDataException("Rotator IDs must be unique.");
         }
+        foreach (StationKeyer keyer in Keyers.Where(item => item.Enabled))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(keyer.Id);
+            ArgumentException.ThrowIfNullOrWhiteSpace(keyer.ModelId);
+            if (!keyer.Transport.Equals("Serial", StringComparison.OrdinalIgnoreCase) &&
+                !keyer.Transport.Equals("Tcp", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Keyer '{keyer.Id}' transport must be Serial or Tcp.");
+            if (keyer.DefaultWpm is < 5 or > 99)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' DefaultWpm must be between 5 and 99.");
+            if (keyer.ResponseTimeoutMilliseconds is < 250 or > 30000)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' response timeout must be between 250 and 30000 ms.");
+            if (keyer.ExtraBuffering is < 0 or > 9)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' ExtraBuffering must be between 0 and 9.");
+            if (keyer.Weighting is < 10 or > 90)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' Weighting must be between 10 and 90.");
+            if (keyer.DahToDitRatio is < 33 or > 66)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' DahToDitRatio must be between 33 and 66.");
+            if (keyer.KeyingCompensationMilliseconds is < 0 or > 255)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' KeyingCompensationMilliseconds must be between 0 and 255.");
+            if (keyer.FirstExtensionMilliseconds is < 0 or > 255)
+                throw new InvalidDataException($"Keyer '{keyer.Id}' FirstExtensionMilliseconds must be between 0 and 255.");
+            if (keyer.Transport.Equals("Tcp", StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(keyer.TcpHost) || keyer.TcpPort is < 1 or > 65535))
+                throw new InvalidDataException($"Keyer '{keyer.Id}' requires a valid TcpHost and TcpPort.");
+            if (keyer.Transport.Equals("Serial", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(keyer.SerialPort))
+                throw new InvalidDataException($"Keyer '{keyer.Id}' requires SerialPort.");
+        }
+        if (Keyers.Select(keyer => keyer.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Keyers.Count)
+            throw new InvalidDataException("Keyer IDs must be unique.");
     }
 }
 
@@ -225,6 +255,31 @@ public sealed class StationRotator
     public double BeamWidthDegrees { get; set; } = 60;
     public string BeamColor { get; set; } = "#ffb548";
     public double BeamOpacity { get; set; } = 0.28;
+    public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class StationKeyer
+{
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "CW Keyer";
+    public bool Enabled { get; set; } = true;
+    public bool AutoConnect { get; set; } = true;
+    public bool AllowControl { get; set; } = true;
+    public string ModelId { get; set; } = "k1el.winkey";
+    public string Transport { get; set; } = "Tcp";
+    public string? SerialPort { get; set; }
+    public int BaudRate { get; set; } = 1200;
+    public string? TcpHost { get; set; }
+    public int? TcpPort { get; set; }
+    public int DefaultWpm { get; set; } = 25;
+    public bool HostBufferingEnabled { get; set; }
+    public int ExtraBuffering { get; set; } = 2;
+    public bool ContestSpacingEnabled { get; set; }
+    public int Weighting { get; set; } = 50;
+    public int DahToDitRatio { get; set; } = 50;
+    public int KeyingCompensationMilliseconds { get; set; }
+    public int FirstExtensionMilliseconds { get; set; }
+    public int ResponseTimeoutMilliseconds { get; set; } = 2000;
     public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
