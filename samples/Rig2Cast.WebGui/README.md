@@ -4,6 +4,8 @@ This independent sample hosts multiple Rig2Cast radios behind an ASP.NET Core RE
 
 The server owns physical connections. A canonical serial port or raw TCP endpoint can be opened only once. The first browser opens and owns the radio; another browser requesting the same endpoint is attached to that existing `ManagedRadio` with a separate read-only observer session. Different endpoints create independent managed radios and may operate simultaneously.
 
+An optional Windows DXLog bridge can open a separate, unrestricted raw CAT connection through the WebGui. Set `Radio.AllowWssCat` to `true` for a TCP-configured radio and grant the `cat.bridge` permission to trusted users. The browser's **Start R-CAT** button creates a single-use 30-second launch ticket; the page renews a 15-second lease while open. The native bridge connects DXLog on loopback TCP to `/api/v1/cat-bridge/connect` over WSS, and the server opens a dedicated connection to the configured `Radio.TcpHost` and `Radio.TcpPort`. Only one CAT bridge session is allowed at a time, and disconnecting the WebGui radio session also stops its CAT bridge.
+
 ## FTDX10 spectrum
 
 Locked-station configuration can enable the FTDX10 SPI-adapter spectrum receiver. The source may be the adapter itself or an FTDX10 Spectrum UDP relay because both use the same three-fragment protocol. The browser displays the 790-bin live spectrum and the VFO A/B frequencies and modes embedded in that stream. Clicking the plot tunes the stream's active VFO through Rig2Cast; dragging either marker tunes that VFO. Normal operator authorization, driver capabilities, and `RemoteFrequencyPolicy` restrictions still apply.

@@ -87,6 +87,7 @@ public sealed class RadioWebHost : IAsyncDisposable
                     powerControlAvailable = _serverAllowsWrites && _station.Access.AllowRadioWrites &&
                         _station.Radio.AllowPowerControl &&
                         _station.Radio.ModelId.Equals(Ftdx10CatProfile.ModelId, StringComparison.OrdinalIgnoreCase),
+                    catBridgeAvailable = _station.Radio.AllowWssCat,
                     remoteFrequencyRanges = _station.RemoteFrequencyPolicy.AllowedRanges,
                     presentation = _station.Presentation
                 } : null

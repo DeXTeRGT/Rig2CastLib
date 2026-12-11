@@ -120,6 +120,8 @@
     };
 
     addEventListener('DOMContentLoaded', () => {
-        addEventListener('beforeunload', stop);
+        addEventListener('beforeunload', () => {
+            if (!globalThis.rig2castNativeLaunchInProgress) stop()
+        });
     });
 })();

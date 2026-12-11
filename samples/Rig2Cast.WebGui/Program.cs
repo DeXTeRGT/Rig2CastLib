@@ -25,6 +25,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<UserAuthenticationService>();
 builder.Services.AddSingleton<PermissionAuthorizationService>();
 builder.Services.AddSingleton<StationSessionCoordinator>();
+builder.Services.AddSingleton<CatBridgeCoordinator>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<CatBridgeCoordinator>());
 builder.Services.AddHostedService<UserDatabaseStartupService>();
 builder.Services.AddSingleton<RadioWebHost>();
 builder.Services.AddHostedService<StationStartupService>();
@@ -197,6 +199,41 @@ api.MapDelete("/admin/users/{id}", async (string id, HttpContext context, UserDa
     return Results.NoContent();
 });
 api.MapGet("/status", (RadioWebHost host) => host.GetStatus()).RequireRigAuthentication();
+api.MapPost("/cat-bridge/start", async (HttpContext context, PermissionAuthorizationService authorization,
+    CatBridgeCoordinator bridge, UserDatabase database, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    CatBridgeStart result = bridge.Start(user?.Id ?? "anonymous", ApiClientIdentity.Require(context));
+    await database.WriteAuditAsync("cat.bridge.start", "allowed", user?.Id, user?.Username,
+        result.SessionId, context.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
+    return Results.Ok(result);
+});
+api.MapPost("/cat-bridge/{sessionId}/heartbeat", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    return Results.Ok(bridge.Heartbeat(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context)));
+});
+api.MapGet("/cat-bridge/{sessionId}/status", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    return Results.Ok(bridge.GetStatus(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context)));
+});
+api.MapDelete("/cat-bridge/{sessionId}", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, UserDatabase database,
+    CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.RequireAsync(
+        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    bridge.Stop(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context));
+    await database.WriteAuditAsync("cat.bridge.stop", "allowed", user?.Id, user?.Username,
+        sessionId, context.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
+    return Results.NoContent();
+});
 api.MapGet("/radio-power", async (RadioWebHost host, CancellationToken ct) => Results.Ok(await host.GetPowerStateAsync(ct)))
     .RequireRigPermission(PermissionCatalog.Keys.RadioView);
 api.MapPut("/radio-power", async (BoolValue body, HttpContext context, RadioWebHost host,
@@ -456,6 +493,27 @@ app.Map("/api/v1/spectrum/stream", async (HttpContext context, SpectrumStreamSer
         context.RequestAborted, lifetime.ApplicationStopping, ownership);
     using CancellationTokenRegistration abort = lifetime.ApplicationStopping.Register(socket.Abort);
     await spectrum.StreamAsync(socket, shutdown.Token);
+});
+
+app.Map("/api/v1/cat-bridge/connect", async (HttpContext context, CatBridgeCoordinator bridge,
+    IHostApplicationLifetime lifetime) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+    string ticket = context.Request.Query["ticket"].ToString();
+    if (string.IsNullOrWhiteSpace(ticket) || !bridge.TryConsumeTicket(ticket, out string sessionId))
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
+    using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
+    using CancellationTokenSource shutdown = CancellationTokenSource.CreateLinkedTokenSource(
+        context.RequestAborted, lifetime.ApplicationStopping);
+    using CancellationTokenRegistration abort = lifetime.ApplicationStopping.Register(socket.Abort);
+    await bridge.RunTunnelAsync(sessionId, socket, shutdown.Token);
 });
 
 app.MapFallbackToFile("index.html");

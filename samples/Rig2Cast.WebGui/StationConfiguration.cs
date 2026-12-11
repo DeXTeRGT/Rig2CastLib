@@ -43,6 +43,9 @@ public sealed class StationConfiguration
         ArgumentException.ThrowIfNullOrWhiteSpace(Radio.ModelId);
         if (!Enum.TryParse<Rig2Cast.Abstractions.Drivers.RadioTransportKind>(Radio.Transport, true, out _))
             throw new InvalidDataException($"Unsupported station radio transport '{Radio.Transport}'.");
+        if (Radio.AllowWssCat && (!Radio.Transport.Equals("Tcp", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(Radio.TcpHost) || Radio.TcpPort is < 1 or > 65535))
+            throw new InvalidDataException("Radio.AllowWssCat requires a TCP radio transport with a valid TcpHost and TcpPort.");
         ArgumentException.ThrowIfNullOrWhiteSpace(Audio.Host);
         if (UserManagement.Enabled)
         {
@@ -184,6 +187,7 @@ public sealed class StationRadio
     public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string ModeRestrictions { get; set; } = "Enforce";
     public bool AllowPowerControl { get; set; }
+    public bool AllowWssCat { get; set; }
 }
 
 public sealed class StationAudio

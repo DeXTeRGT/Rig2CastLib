@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Rig2Cast.CatBridge.Windows</AssemblyName>
+    <RootNamespace>Rig2Cast.CatBridge.Windows</RootNamespace>
+  </PropertyGroup>
+
+</Project>

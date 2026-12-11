@@ -12,6 +12,7 @@ public static class PermissionCatalog
         public const string RadioPreempt = "radio.preempt";
         public const string RadioPowerOn = "radio.power.on";
         public const string RadioPowerOff = "radio.power.off";
+        public const string CatBridge = "cat.bridge";
         public const string SpectrumView = "spectrum.view";
         public const string SpectrumControl = "spectrum.control";
         public const string SpectrumSettings = "spectrum.settings";
@@ -53,6 +54,7 @@ public static class PermissionCatalog
         new(Keys.RadioPreempt, "Radio", "Take control of a station session from another user."),
         new(Keys.RadioPowerOn, "Physical power", "Power on the physical radio."),
         new(Keys.RadioPowerOff, "Physical power", "Power off the physical radio."),
+        new(Keys.CatBridge, "CAT bridge", "Open an unrestricted raw CAT connection to the station."),
         new(Keys.SpectrumView, "Spectrum", "View spectrum and waterfall data."),
         new(Keys.SpectrumControl, "Spectrum", "Tune from the spectrum display."),
         new(Keys.SpectrumSettings, "Spectrum", "Change spectrum span and display levels."),

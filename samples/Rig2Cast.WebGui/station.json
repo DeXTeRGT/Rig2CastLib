@@ -6,6 +6,7 @@
     "AutoConnect": true
   },
   "Radio": {
+	"AllowWssCat": true,
     "AllowPowerControl": true,
     "ModelId": "yaesu.ftdx10",
     "Transport": "Tcp",

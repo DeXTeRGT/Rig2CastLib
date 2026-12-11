@@ -37,7 +37,9 @@ let stationStatus = null,
     stationSessionPollTimer = null,
     adminUsers = [],
     adminPermissionCatalog = [],
-    adminSelectedUserId = null;
+    adminSelectedUserId = null,
+    catBridgeSessionId = null,
+    catBridgeTimer = null;
 let confirmationResolve = null,
     confirmationReturnFocus = null;
 const waterfallBuffer = document.createElement('canvas');
@@ -114,6 +116,8 @@ function applyPermissionPresentation() {
     if ($('station-connect') && authenticationEnabled)
         $('station-connect').hidden = !hasPermission('radio.connect');
     if ($('admin-users')) $('admin-users').hidden = !hasPermission('users.manage');
+    if ($('cat-bridge-control')) $('cat-bridge-control').hidden =
+        !stationStatus?.station?.catBridgeAvailable || !hasPermission('cat.bridge');
     if ($('spectrum-minimum')) $('spectrum-minimum').disabled = !hasPermission('spectrum.settings');
     if ($('spectrum-maximum')) $('spectrum-maximum').disabled = !hasPermission('spectrum.settings');
     if ($('spectrum-span') && !hasPermission('spectrum.settings')) $('spectrum-span').disabled = true;
@@ -424,6 +428,7 @@ async function submitPasswordChange(event) {
 }
 
 async function logout() {
+    await stopCatBridge(true);
     if (connected()) {
         try { await disconnect() } catch { }
     }
@@ -463,6 +468,8 @@ function updateHeaderControls() {
             : radioPoweredOn === false ? 'Power on the physical radio before connecting' : 'Connect radio';
     connectButton.disabled = busy || (!attached && radioPoweredOn === false) ||
         (occupiedByOther && !stationSession.canTakeOver);
+    const catBridgeButton = $('cat-bridge-control');
+    if (catBridgeButton) catBridgeButton.disabled = busy || !attached;
 
     const powerButton = $('radio-power-control');
     powerButton.disabled = busy ||
@@ -538,6 +545,62 @@ async function bootstrap() {
     await initializeRotators(!!presentation?.showRotatorGui && hasAnyResourcePermission('rotator.view'));
     await initializeKeyers(hasAnyResourcePermission('keyer.view'));
     applyPermissionPresentation();
+}
+
+function renderCatBridge(state = 'disconnected') {
+    const button = $('cat-bridge-control');
+    button.classList.toggle('active', state === 'connected');
+    button.classList.toggle('waiting', state !== 'connected' && state !== 'disconnected');
+    button.textContent = state === 'connected' ? 'R-CAT CONNECTED'
+        : state === 'waiting-for-dxlog' ? 'WAITING FOR DXLOG'
+        : state === 'connecting-cat-server' ? 'CONNECTING CAT'
+        : catBridgeSessionId ? 'STOP R-CAT' : 'START R-CAT';
+    button.title = catBridgeSessionId ? 'Stop the unrestricted DXLog CAT bridge' : 'Launch the Windows DXLog CAT bridge'
+}
+
+async function startCatBridge() {
+    const started = await api('/cat-bridge/start', { method: 'POST' });
+    catBridgeSessionId = started.sessionId;
+    renderCatBridge('waiting-for-bridge');
+    const launch = new URL('rig2cast-cat://connect');
+    launch.searchParams.set('server', location.origin);
+    launch.searchParams.set('ticket', started.ticket);
+    const anchor = document.createElement('a');
+    anchor.href = launch.toString();
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    globalThis.rig2castNativeLaunchInProgress = true;
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => { globalThis.rig2castNativeLaunchInProgress = false }, 3000);
+    if (catBridgeTimer !== null) clearInterval(catBridgeTimer);
+    catBridgeTimer = setInterval(refreshCatBridge, 5000);
+}
+
+async function refreshCatBridge() {
+    if (!catBridgeSessionId) return;
+    try {
+        const result = await api(`/cat-bridge/${encodeURIComponent(catBridgeSessionId)}/heartbeat`, { method: 'POST' });
+        renderCatBridge(result.state)
+    } catch (error) {
+        log(`CAT bridge: ${error.message}`, 'WARN');
+        clearCatBridgeState()
+    }
+}
+
+function clearCatBridgeState() {
+    catBridgeSessionId = null;
+    if (catBridgeTimer !== null) clearInterval(catBridgeTimer);
+    catBridgeTimer = null;
+    renderCatBridge()
+}
+
+async function stopCatBridge(ignoreErrors = false) {
+    if (!catBridgeSessionId) return;
+    const sessionId = catBridgeSessionId;
+    clearCatBridgeState();
+    try { await api(`/cat-bridge/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }) }
+    catch (error) { if (!ignoreErrors) throw error }
 }
 
 async function refreshStationSession() {
@@ -895,6 +958,7 @@ async function connect() {
     log(`${result.message} Radio ID: ${radioId}.`)
 }
 async function disconnect() {
+    await stopCatBridge(true);
     globalThis.rig2castAudio?.stop();
     stopPttRenewal();
     stopMeterPolling();
@@ -948,6 +1012,7 @@ function openSocket() {
 }
 
 function loseStationSession(message) {
+    void stopCatBridge(true);
     globalThis.rig2castAudio?.stop();
     stopPttRenewal();
     stopMeterPolling();
@@ -2553,6 +2618,20 @@ window.addEventListener('resize', () => requestAnimationFrame(renderSpectrum));
 $('login-form').addEventListener('submit', submitLogin);
 $('password-change-form').addEventListener('submit', submitPasswordChange);
 $('session-logout').addEventListener('click', logout);
+$('cat-bridge-control').addEventListener('click', () => run(async () => {
+    if (catBridgeSessionId) await stopCatBridge();
+    else await startCatBridge()
+}));
+window.addEventListener('pagehide', () => {
+    if (!catBridgeSessionId) return;
+    const sessionId = catBridgeSessionId;
+    clearCatBridgeState();
+    fetch(`/api/v1/cat-bridge/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: { 'X-Rig2Cast-Client': clientId },
+        keepalive: true
+    }).catch(() => {})
+});
 $('admin-users').addEventListener('click', openAdminUsers);
 $('admin-close').addEventListener('click', closeAdminUsers);
 $('admin-create-select').addEventListener('click', showAdminCreate);

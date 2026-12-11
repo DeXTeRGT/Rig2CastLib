@@ -87,12 +87,15 @@ body {
 .header-audio svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 .header-audio[aria-pressed="true"] { border-color: #37bad3; background: #113842; color: #8aeeff }
 .station-connect, .radio-power-state { min-width: 132px; font-size: 11px; font-weight: 800; letter-spacing: .08em }
+.cat-bridge-state { min-width: 142px; border-color: #31506a; background: #102130; color: #bcd6ea; font-size: 11px; font-weight: 800; letter-spacing: .06em }
+.cat-bridge-state.active { border-color: #27734d; background: #102b20; color: #6ff0aa }
+.cat-bridge-state.waiting { border-color: #66552d; background: #272111; color: #efcb6b }
 .station-connect.disconnected, .radio-power-state.powered-off { border-color: #7e3540; background: #281419; color: #ff9da6 }
 .station-connect.connected, .radio-power-state.powered-on { border-color: #27734d; background: #102b20; color: #6ff0aa }
 .radio-power-state.power-unknown { border-color: #66552d; background: #272111; color: #efcb6b }
 .station-action-divider { width: 1px; height: 34px; margin: 0 2px; background: #263746 }
 
-.confirmation-backdrop { position: fixed; inset: 0; z-index: 10000; padding: 22px; background: rgba(2,6,10,.82); backdrop-filter: blur(5px); display: grid; place-items: center }
+.confirmation-backdrop { position: fixed; inset: 0; z-index: 12000; padding: 22px; background: rgba(2,6,10,.82); backdrop-filter: blur(5px); display: grid; place-items: center }
 .confirmation-backdrop[hidden] { display: none }
 .confirmation-dialog { width: min(460px,100%); padding: 25px; border: 1px solid #36506a; border-radius: 13px; background: linear-gradient(145deg,#121b24,#0b1117); box-shadow: 0 24px 70px rgba(0,0,0,.58) }
 .confirmation-dialog.danger { border-color: #82404a }
