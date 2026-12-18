@@ -4,7 +4,7 @@ This independent sample hosts multiple Rig2Cast radios behind an ASP.NET Core RE
 
 The server owns physical connections. A canonical serial port or raw TCP endpoint can be opened only once. The first browser opens and owns the radio; another browser requesting the same endpoint is attached to that existing `ManagedRadio` with a separate read-only observer session. Different endpoints create independent managed radios and may operate simultaneously.
 
-An optional Windows DXLog bridge can open a separate, unrestricted raw CAT connection through the WebGui. Set `Radio.AllowWssCat` to `true` for a TCP-configured radio and grant the `cat.bridge` permission to trusted users. The browser's **Start R-CAT** button creates a single-use 30-second launch ticket; the page renews a 15-second lease while open. The native bridge connects DXLog on loopback TCP to `/api/v1/cat-bridge/connect` over WSS, and the server opens a dedicated connection to the configured `Radio.TcpHost` and `Radio.TcpPort`. Only one CAT bridge session is allowed at a time, and disconnecting the WebGui radio session also stops its CAT bridge.
+The optional Windows Station Bridge exposes authorized CAT and Winkeyer services as raw loopback TCP endpoints. Enable CAT with `Radio.AllowWssCat` and `cat.bridge`; enable the configured TCP keyer with `Keyers[].AllowWssBridge` and the resource-aware `keyer.bridge` permission. A bridged keyer is exclusive and is shown as **Reserved for Station Bridge** instead of being opened by the built-in WebGui keyer client. **Start Station Bridge** creates a single-use 30-second ticket and a page-renewed 15-second lease. One multiplexed WSS connection carries independent CAT and keyer streams; the Windows listeners default to `127.0.0.1:4533` and `127.0.0.1:4534`, accept one logger connection per service, and remain available for reconnects until the browser lease ends.
 
 ## FTDX10 spectrum
 
@@ -27,6 +27,12 @@ Locked-station configuration can enable the FTDX10 SPI-adapter spectrum receiver
 ```
 
 The WebGui sends `HELLO` to the configured UDP endpoint and filters incoming datagrams by source address. If the configured UDP port is already occupied locally, it automatically binds an ephemeral receive port. `Average` sets the initial browser averaging depth and must be from 1 through 10; it can also be changed live in the spectrum header. `MinimumLevel` and `MaximumLevel` control the display range using the same clamped normalization as the reference viewer and must be within 0–255, with maximum greater than minimum. `ShowWaterfall` defines its initial visibility, `WaterfallHeight` accepts 100–800 pixels, and `WaterfallRate` accepts 1–60 new rows per second. The display uses the Turbo palette. `GET /api/v1/spectrum/status` reports receiver and frame counters.
+
+## TCP relay switches
+
+`RelaySwitches` configures one or more persistent TCP connections to compatible station switch modules. Each displayed button can be a latched ON/OFF output, a momentary pulse, or a relay macro, with an independent caption and optional confirmation. Macro buttons use `"Mode": "Macro"` and `MacroNumber` from 1 through 10 and send `MACRO n`. `ShowAllOff` enables the module-wide ALL OFF action. See `relay-switches.example.fragment.json` for a complete example.
+
+Relay state remains visible to users granted `relay-switch.view`. Commands require active radio ownership plus `relay-switch.control`; ALL OFF additionally requires `relay-switch.all-off`. Relay writes are inhibited while that browser owns an active PTT lease. The server polls `STATUS`, presents confirmed hardware state separately from desired state, reconnects after transport failures, and never automatically retries a state-changing command. Interlock, inhibit, and module rejection responses remain visible on the affected switch card. Commands are busy per module rather than globally, so operating a relay does not freeze unrelated WebGui controls.
 
 ## Run
 

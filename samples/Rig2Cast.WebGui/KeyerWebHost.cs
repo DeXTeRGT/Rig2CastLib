@@ -15,7 +15,8 @@ public sealed record KeyerStatus(
     CwKeyerCapabilities? Capabilities,
     CwKeyerStatus? Status,
     string? Error,
-    DateTimeOffset ObservedAt);
+    DateTimeOffset ObservedAt,
+    bool ReservedForStationBridge = false);
 
 public sealed record KeyerTokenRequest(string Type, string Value);
 public sealed record KeyerSendRequest(IReadOnlyList<KeyerTokenRequest> Tokens);
@@ -31,7 +32,9 @@ public sealed class KeyerWebHost : BackgroundService
     {
         _catalog.Register(new K1elWinKeyDriverFactory());
         foreach (StationKeyer configuration in station.Keyers.Where(item => item.Enabled))
-            _sessions.Add(configuration.Id, new KeyerSession(configuration, _catalog.Find(configuration.ModelId)));
+            _sessions.Add(configuration.Id, configuration.AllowWssBridge
+                ? KeyerSession.Reserved(configuration, _catalog.Find(configuration.ModelId))
+                : new KeyerSession(configuration, _catalog.Find(configuration.ModelId)));
     }
 
     public object GetConfiguration() => new
@@ -62,7 +65,8 @@ public sealed class KeyerWebHost : BackgroundService
         FindControllable(id).ExecuteAsync((driver, commandToken) => driver.AbortAsync(commandToken), cancellationToken);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
-        _sessions.Values.Where(session => session.Configuration.AutoConnect).Select(session => session.RunAsync(stoppingToken)));
+        _sessions.Values.Where(session => session.Configuration.AutoConnect && !session.Configuration.AllowWssBridge)
+            .Select(session => session.RunAsync(stoppingToken)));
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -87,6 +91,8 @@ public sealed class KeyerWebHost : BackgroundService
     private KeyerSession FindControllable(string id)
     {
         KeyerSession session = Find(id);
+        if (session.Configuration.AllowWssBridge)
+            throw new InvalidOperationException($"CW keyer '{id}' is reserved for Station Bridge.");
         if (!session.Configuration.AllowControl)
             throw new UnauthorizedAccessException($"CW keyer '{id}' is read-only.");
         return session;
@@ -101,6 +107,19 @@ public sealed class KeyerWebHost : BackgroundService
 
         public StationKeyer Configuration => configuration;
         public KeyerStatus Status => Volatile.Read(ref _status);
+
+        public static KeyerSession Reserved(StationKeyer configuration, ICwKeyerDriverFactory factory)
+        {
+            var session = new KeyerSession(configuration, factory);
+            session.Update(session.Status with
+            {
+                AllowControl = false,
+                Error = "Reserved for Station Bridge",
+                ObservedAt = DateTimeOffset.UtcNow,
+                ReservedForStationBridge = true
+            });
+            return session;
+        }
 
         public async Task RunAsync(CancellationToken stoppingToken)
         {

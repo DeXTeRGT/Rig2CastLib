@@ -1,0 +1,40 @@
+{
+  "RelaySwitches": [
+    {
+      "Id": "station-switch",
+      "DisplayName": "Station Switching",
+      "Enabled": true,
+      "AutoConnect": true,
+      "Host": "192.168.0.80",
+      "Port": 5000,
+      "PollIntervalMilliseconds": 1000,
+      "ReconnectDelayMilliseconds": 3000,
+      "ResponseTimeoutMilliseconds": 2000,
+      "ShowAllOff": true,
+      "AllOffRequireConfirmation": true,
+      "Relays": [
+        {
+          "Number": 1,
+          "Caption": "HF Antenna",
+          "Mode": "Latch",
+          "RequireConfirmation": true,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 2,
+          "Caption": "Amplifier Reset",
+          "Mode": "Pulse",
+          "RequireConfirmation": false
+        },
+        {
+          "Number": 1,
+          "MacroNumber": 1,
+          "Caption": "Select Complete Antenna Path",
+          "Mode": "Macro",
+          "RequireConfirmation": true,
+          "ConfirmationMessage": "Run the complete antenna switching sequence?"
+        }
+      ]
+    }
+  ]
+}

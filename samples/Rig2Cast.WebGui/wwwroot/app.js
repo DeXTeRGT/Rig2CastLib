@@ -30,6 +30,9 @@ let stationStatus = null,
     rotatorPollTimer = null,
     keyerStatuses = [],
     keyerPollTimer = null,
+    relaySwitchStatuses = [],
+    relaySwitchPollTimer = null,
+    relaySwitchCommands = new Set(),
     keyerMemories = ['', '', '', '', '', ''],
     authenticationEnabled = false,
     currentUser = null,
@@ -78,6 +81,16 @@ function hasPermission(key, resourceId = null) {
     return !!grants.find(item => item.resourceId == null)?.allowed
 }
 
+function stationBridgeAvailability() {
+    const cat = !!stationStatus?.station?.catBridgeAvailable;
+    const keyer = !!stationStatus?.station?.keyerBridgeAvailable;
+    return {
+        configured: cat || keyer,
+        authorized: (cat && hasPermission('cat.bridge')) ||
+            (keyer && hasPermission('keyer.bridge', stationStatus.station.keyerBridgeId))
+    }
+}
+
 function hasAnyResourcePermission(key) {
     if (!authenticationEnabled) return true;
     return (currentUser?.permissions || []).some(item => item.key === key && item.allowed)
@@ -116,8 +129,11 @@ function applyPermissionPresentation() {
     if ($('station-connect') && authenticationEnabled)
         $('station-connect').hidden = !hasPermission('radio.connect');
     if ($('admin-users')) $('admin-users').hidden = !hasPermission('users.manage');
-    if ($('cat-bridge-control')) $('cat-bridge-control').hidden =
-        !stationStatus?.station?.catBridgeAvailable || !hasPermission('cat.bridge');
+    if ($('cat-bridge-control')) {
+        const bridge = stationBridgeAvailability();
+        $('cat-bridge-control').hidden = bridge.configured && !bridge.authorized;
+        $('cat-bridge-control').disabled = !bridge.configured;
+    }
     if ($('spectrum-minimum')) $('spectrum-minimum').disabled = !hasPermission('spectrum.settings');
     if ($('spectrum-maximum')) $('spectrum-maximum').disabled = !hasPermission('spectrum.settings');
     if ($('spectrum-span') && !hasPermission('spectrum.settings')) $('spectrum-span').disabled = true;
@@ -469,7 +485,10 @@ function updateHeaderControls() {
     connectButton.disabled = busy || (!attached && radioPoweredOn === false) ||
         (occupiedByOther && !stationSession.canTakeOver);
     const catBridgeButton = $('cat-bridge-control');
-    if (catBridgeButton) catBridgeButton.disabled = busy || !attached;
+    if (catBridgeButton) {
+        const bridge = stationBridgeAvailability();
+        catBridgeButton.disabled = !bridge.configured || !bridge.authorized || busy || !attached;
+    }
 
     const powerButton = $('radio-power-control');
     powerButton.disabled = busy ||
@@ -544,6 +563,7 @@ async function bootstrap() {
     if (hasPermission('radio.view')) await refreshRadioPowerState();
     await initializeRotators(!!presentation?.showRotatorGui && hasAnyResourcePermission('rotator.view'));
     await initializeKeyers(hasAnyResourcePermission('keyer.view'));
+    await initializeRelaySwitches(hasAnyResourcePermission('relay-switch.view'));
     applyPermissionPresentation();
 }
 
@@ -551,18 +571,17 @@ function renderCatBridge(state = 'disconnected') {
     const button = $('cat-bridge-control');
     button.classList.toggle('active', state === 'connected');
     button.classList.toggle('waiting', state !== 'connected' && state !== 'disconnected');
-    button.textContent = state === 'connected' ? 'R-CAT CONNECTED'
-        : state === 'waiting-for-dxlog' ? 'WAITING FOR DXLOG'
-        : state === 'connecting-cat-server' ? 'CONNECTING CAT'
-        : catBridgeSessionId ? 'STOP R-CAT' : 'START R-CAT';
-    button.title = catBridgeSessionId ? 'Stop the unrestricted DXLog CAT bridge' : 'Launch the Windows DXLog CAT bridge'
+    button.textContent = state === 'connected' ? 'STATION BRIDGE ACTIVE'
+        : state === 'waiting-for-bridge' ? 'WAITING FOR BRIDGE'
+        : catBridgeSessionId ? 'STOP STATION BRIDGE' : 'START STATION BRIDGE';
+    button.title = catBridgeSessionId ? 'Stop CAT and Winkeyer bridges' : 'Launch the Windows Station Bridge'
 }
 
 async function startCatBridge() {
-    const started = await api('/cat-bridge/start', { method: 'POST' });
+    const started = await api('/station-bridge/start', { method: 'POST' });
     catBridgeSessionId = started.sessionId;
     renderCatBridge('waiting-for-bridge');
-    const launch = new URL('rig2cast-cat://connect');
+    const launch = new URL('rig2cast-bridge://connect');
     launch.searchParams.set('server', location.origin);
     launch.searchParams.set('ticket', started.ticket);
     const anchor = document.createElement('a');
@@ -580,10 +599,10 @@ async function startCatBridge() {
 async function refreshCatBridge() {
     if (!catBridgeSessionId) return;
     try {
-        const result = await api(`/cat-bridge/${encodeURIComponent(catBridgeSessionId)}/heartbeat`, { method: 'POST' });
+        const result = await api(`/station-bridge/${encodeURIComponent(catBridgeSessionId)}/heartbeat`, { method: 'POST' });
         renderCatBridge(result.state)
     } catch (error) {
-        log(`CAT bridge: ${error.message}`, 'WARN');
+        log(`Station Bridge: ${error.message}`, 'WARN');
         clearCatBridgeState()
     }
 }
@@ -599,7 +618,7 @@ async function stopCatBridge(ignoreErrors = false) {
     if (!catBridgeSessionId) return;
     const sessionId = catBridgeSessionId;
     clearCatBridgeState();
-    try { await api(`/cat-bridge/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }) }
+    try { await api(`/station-bridge/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }) }
     catch (error) { if (!ignoreErrors) throw error }
 }
 
@@ -611,6 +630,7 @@ async function refreshStationSession() {
     } else if ($('operator-message').classList.contains('notice')) {
         status('', '')
     }
+    renderRelaySwitches();
     return stationSession
 }
 
@@ -1046,6 +1066,7 @@ function renderSnapshot(rebuild = true) {
     renderReceiver(c, s, writes);
     applyModeAvailability(c, s.mode, writes);
     renderKeyers();
+    renderRelaySwitches();
     setBusy(false);
     applyPermissionPresentation()
 }
@@ -1869,6 +1890,7 @@ function renderOffline() {
     for (const writer of controlWriters.values()) if (writer.timer !== null) clearTimeout(writer.timer);
     controlWriters.clear();
     activeControlPointers.clear();
+    renderRelaySwitches();
     updateHeaderControls();
     $('operator-ptt').disabled = true;
     $('operator-ptt').classList.remove('transmitting');
@@ -2227,7 +2249,7 @@ function renderKeyers() {
         keyerPart(card, 'activity').classList.toggle('active', !!item.status?.busy);
         keyerPart(card, 'buffer').textContent = item.status?.bufferAlmostFull ? 'BUFFER HIGH' : 'BUFFER READY';
         keyerPart(card, 'buffer').classList.toggle('warning', !!item.status?.bufferAlmostFull);
-        keyerPart(card, 'error').textContent = item.error || '';
+        keyerPart(card, 'error').textContent = item.reservedForStationBridge ? 'Reserved for Station Bridge' : (item.error || '');
         const speed = keyerPart(card, 'speed');
         if (document.activeElement !== speed) speed.value = item.wordsPerMinute;
         speed.min = item.capabilities?.minimumWpm ?? 5;
@@ -2249,6 +2271,155 @@ function renderKeyers() {
             button.hidden = !authenticationEnabled
         })
     }
+}
+
+async function initializeRelaySwitches(visible) {
+    if (!visible) return;
+    relaySwitchStatuses = await api('/relay-switches');
+    if (!relaySwitchStatuses.length) return;
+    const dashboard = $('operator-dashboard');
+    dashboard.querySelectorAll(':scope > [data-relay-switch-id]').forEach(card => card.remove());
+    dashboard.insertAdjacentHTML('beforeend', relaySwitchStatuses.map(renderRelaySwitchCard).join(''));
+    relaySwitchStatuses.forEach((item, index) => {
+        defaultDashboardLayout[`relay-switch:${item.id}`] = { order: 20 + index, span: 6 }
+    });
+    initializeRelaySwitchCards();
+    operatorLayoutController = initializeDashboardLayout(dashboard, dashboardLayoutKey, defaultDashboardLayout);
+    renderRelaySwitches();
+    if (relaySwitchPollTimer !== null) clearInterval(relaySwitchPollTimer);
+    relaySwitchPollTimer = setInterval(refreshRelaySwitches, 1000)
+}
+
+function renderRelaySwitchCard(item) {
+    const id = esc(item.id), name = esc(item.displayName || item.id);
+    return `<section class="operator-card relay-switch-card" data-card="${esc(`relay-switch:${item.id}`)}" data-relay-switch-id="${id}" aria-label="${name} controls">
+      <div class="operator-card-heading"><span data-role="name">${name}</span><strong data-role="connection">OFFLINE</strong></div>
+      <div class="relay-switch-grid" data-role="relays"></div>
+      <div class="relay-switch-footer"><button class="relay-all-off" data-action="all-off" type="button">ALL OFF</button><span data-role="state">WAITING FOR SWITCH</span></div>
+      <p class="operator-ptt-note warning" data-role="error"></p>
+    </section>`
+}
+
+function relaySwitchCard(id) {
+    return dashboardCards($('operator-dashboard')).find(card => card.dataset.relaySwitchId === id)
+}
+
+function relaySwitchPart(card, role) { return card.querySelector(`[data-role="${role}"]`) }
+
+function initializeRelaySwitchCards() {
+    for (const card of dashboardCards($('operator-dashboard')).filter(item => item.dataset.relaySwitchId)) {
+        card.querySelector('[data-action="all-off"]').onclick = () => operateRelayAllOff(card.dataset.relaySwitchId)
+    }
+}
+
+async function refreshRelaySwitches() {
+    try {
+        relaySwitchStatuses = await api('/relay-switches');
+        renderRelaySwitches()
+    } catch (error) { log(`Relay switches: ${error.message}`, 'WARN') }
+}
+
+function relayControlAvailable(item) {
+    return item.connected && connected() && stationSession?.ownedByCurrentUser === true &&
+        snapshot?.authorization?.canControl === true && !pttLeaseActive &&
+        !relaySwitchCommands.has(item.id) && hasPermission('relay-switch.control', item.id)
+}
+
+function renderRelaySwitches() {
+    for (const item of relaySwitchStatuses) {
+        const card = relaySwitchCard(item.id);
+        if (!card) continue;
+        relaySwitchPart(card, 'name').textContent = String(item.displayName || item.id).toUpperCase();
+        const connection = relaySwitchPart(card, 'connection');
+        connection.textContent = item.connected ? 'CONNECTED' : 'OFFLINE';
+        connection.classList.toggle('online', item.connected);
+        const canControl = relayControlAvailable(item);
+        relaySwitchPart(card, 'relays').innerHTML = (item.relays || []).map(relay => {
+            const pulse = String(relay.mode).toLowerCase() === 'pulse';
+            const macro = String(relay.mode).toLowerCase() === 'macro';
+            const pending = !macro && relay.desiredOn !== relay.confirmedOn;
+            const label = macro ? 'RUN' : pulse ? 'PULSE' : pending ? (relay.desiredOn ? 'SWITCHING ON' : 'SWITCHING OFF') : (relay.confirmedOn ? 'ON' : 'OFF');
+            const classes = ['relay-output', macro ? 'macro' : pulse ? 'pulse' : relay.confirmedOn ? 'on' : 'off', pending ? 'pending' : ''].filter(Boolean).join(' ');
+            return `<button type="button" class="${classes}" data-relay="${relay.number}" data-mode="${esc(relay.mode)}" data-macro="${relay.macroNumber ?? relay.number}" ${canControl ? '' : 'disabled'}><span>${esc(relay.caption)}</span><strong>${label}</strong></button>`
+        }).join('');
+        relaySwitchPart(card, 'relays').querySelectorAll('[data-relay]').forEach(button => {
+            button.onclick = () => operateRelay(item.id, Number(button.dataset.relay), button.dataset.mode, Number(button.dataset.macro))
+        });
+        const allOff = card.querySelector('[data-action="all-off"]');
+        allOff.hidden = !item.showAllOff;
+        allOff.disabled = !canControl || !hasPermission('relay-switch.all-off', item.id);
+        const state = relaySwitchPart(card, 'state');
+        state.textContent = relaySwitchCommands.has(item.id) ? 'COMMAND IN PROGRESS'
+            : item.commandBlocked ? 'INTERLOCK / INHIBIT ACTIVE'
+            : !item.connected ? 'SWITCH OFFLINE'
+            : pttLeaseActive ? 'INHIBITED — BROWSER PTT ACTIVE'
+            : !connected() || stationSession?.ownedByCurrentUser !== true ? 'ACTIVE RADIO OWNERSHIP REQUIRED'
+            : 'READY';
+        state.classList.toggle('warning', !canControl);
+        relaySwitchPart(card, 'error').textContent = item.commandMessage || item.error || ''
+    }
+}
+
+async function operateRelay(switchId, number, mode, macroNumber) {
+    const item = relaySwitchStatuses.find(value => value.id === switchId);
+    const relay = item?.relays?.find(value => value.number === number && String(value.mode).toLowerCase() === String(mode).toLowerCase());
+    if (!item || !relay) return;
+    const pulse = String(relay.mode).toLowerCase() === 'pulse';
+    const macro = String(relay.mode).toLowerCase() === 'macro';
+    const enabled = !relay.confirmedOn;
+    if (relay.requireConfirmation) {
+        const confirmed = await requestConfirmation({
+            title: macro ? `Run ${relay.caption}?` : pulse ? `Pulse ${relay.caption}?` : `Turn ${relay.caption} ${enabled ? 'on' : 'off'}?`,
+            message: relay.confirmationMessage || 'This changes a physical station relay.',
+            confirmLabel: macro ? 'RUN MACRO' : pulse ? 'PULSE RELAY' : `TURN ${enabled ? 'ON' : 'OFF'}`,
+            tone: 'danger'
+        });
+        if (!confirmed) return
+    }
+    await runRelaySwitchCommand(switchId, async () => {
+        const base = `/relay-switches/${encodeURIComponent(switchId)}/relays/${number}`;
+        await api(macro ? `/relay-switches/${encodeURIComponent(switchId)}/macros/${macroNumber}` : pulse ? `${base}/pulse` : base, pulse || macro
+            ? { method: 'POST' }
+            : { method: 'PUT', body: JSON.stringify({ value: enabled }) });
+        await refreshRelaySwitches()
+    }, `${relay.caption} command sent.`)
+}
+
+async function runRelaySwitchCommand(switchId, action, label) {
+    if (relaySwitchCommands.has(switchId)) {
+        status('Relay command in progress', 'Please wait for the current switch command to complete.', 'notice');
+        return
+    }
+    relaySwitchCommands.add(switchId);
+    renderRelaySwitches();
+    try {
+        await action();
+        if (label) log(label)
+    } catch (error) {
+        status('Operation failed', error.message, 'error');
+        log(error.message, 'ERROR');
+        await refreshRelaySwitches()
+    } finally {
+        relaySwitchCommands.delete(switchId);
+        renderRelaySwitches()
+    }
+}
+
+async function operateRelayAllOff(switchId) {
+    const item = relaySwitchStatuses.find(value => value.id === switchId);
+    if (!item) return;
+    if (item.allOffRequireConfirmation) {
+        const confirmed = await requestConfirmation({
+            title: `Turn all ${item.displayName} relays off?`,
+            message: 'Every output on this relay module will be switched off.',
+            confirmLabel: 'ALL OFF', tone: 'danger'
+        });
+        if (!confirmed) return
+    }
+    await runRelaySwitchCommand(switchId, async () => {
+        await api(`/relay-switches/${encodeURIComponent(switchId)}/all-off`, { method: 'POST' });
+        await refreshRelaySwitches()
+    }, `${item.displayName}: all outputs turned off.`)
 }
 
 const dashboardLayoutKey = 'rig2castOperatorLayoutV3';
@@ -2626,7 +2797,7 @@ window.addEventListener('pagehide', () => {
     if (!catBridgeSessionId) return;
     const sessionId = catBridgeSessionId;
     clearCatBridgeState();
-    fetch(`/api/v1/cat-bridge/${encodeURIComponent(sessionId)}`, {
+    fetch(`/api/v1/station-bridge/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
         headers: { 'X-Rig2Cast-Client': clientId },
         keepalive: true

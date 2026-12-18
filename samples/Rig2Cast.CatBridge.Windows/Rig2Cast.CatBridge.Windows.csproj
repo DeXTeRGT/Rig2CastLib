@@ -2,12 +2,12 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Rig2Cast.CatBridge.Windows</AssemblyName>
-    <RootNamespace>Rig2Cast.CatBridge.Windows</RootNamespace>
+    <AssemblyName>Rig2Cast.StationBridge.Windows</AssemblyName>
+    <RootNamespace>Rig2Cast.StationBridge.Windows</RootNamespace>
   </PropertyGroup>
 
 </Project>

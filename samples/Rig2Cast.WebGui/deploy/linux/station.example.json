@@ -50,6 +50,25 @@
     "DatabasePath": "/var/lib/rig2cast/users.db",
     "SessionHours": 12
   },
+  "RelaySwitches": [
+    {
+      "Id": "station-switch",
+      "DisplayName": "Station Switching",
+      "Enabled": false,
+      "AutoConnect": true,
+      "Host": "192.168.0.80",
+      "Port": 5000,
+      "PollIntervalMilliseconds": 1000,
+      "ReconnectDelayMilliseconds": 3000,
+      "ResponseTimeoutMilliseconds": 2000,
+      "ShowAllOff": true,
+      "AllOffRequireConfirmation": true,
+      "Relays": [
+        { "Number": 1, "Caption": "HF Antenna", "Mode": "Latch", "RequireConfirmation": true },
+        { "Number": 2, "Caption": "Amplifier Reset", "Mode": "Pulse", "RequireConfirmation": false }
+      ]
+    }
+  ],
   "RemoteFrequencyPolicy": {
     "AllowedRanges": [
       {

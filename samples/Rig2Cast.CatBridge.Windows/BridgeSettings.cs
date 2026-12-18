@@ -1,11 +1,12 @@
 using System.Text.Json;
 
-namespace Rig2Cast.CatBridge.Windows;
+namespace Rig2Cast.StationBridge.Windows;
 
 internal sealed class BridgeSettings
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    public int LocalPort { get; set; } = 4533;
+    public int CatPort { get; set; } = 4533;
+    public int KeyerPort { get; set; } = 4534;
 
     public static BridgeSettings Load()
     {
@@ -14,7 +15,8 @@ internal sealed class BridgeSettings
             string path = SettingsPath();
             if (!File.Exists(path)) return new BridgeSettings();
             BridgeSettings? settings = JsonSerializer.Deserialize<BridgeSettings>(File.ReadAllText(path));
-            return settings is not null && settings.LocalPort is >= 1 and <= 65535
+            return settings is not null && settings.CatPort is >= 1 and <= 65535 &&
+                settings.KeyerPort is >= 1 and <= 65535 && settings.CatPort != settings.KeyerPort
                 ? settings
                 : new BridgeSettings();
         }
@@ -32,5 +34,5 @@ internal sealed class BridgeSettings
 
     private static string SettingsPath() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Rig2Cast", "CatBridge", "settings.json");
+        "Rig2Cast", "StationBridge", "settings.json");
 }

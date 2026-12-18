@@ -15,6 +15,7 @@ public sealed class StationConfiguration
     public StationPresentation Presentation { get; set; } = new();
     public List<StationRotator> Rotators { get; set; } = [];
     public List<StationKeyer> Keyers { get; set; } = [];
+    public List<StationRelaySwitch> RelaySwitches { get; set; } = [];
     public StationRemoteFrequencyPolicy RemoteFrequencyPolicy { get; set; } = new();
     public bool IsLocked => Station.Locked;
 
@@ -147,9 +148,53 @@ public sealed class StationConfiguration
                 throw new InvalidDataException($"Keyer '{keyer.Id}' requires a valid TcpHost and TcpPort.");
             if (keyer.Transport.Equals("Serial", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(keyer.SerialPort))
                 throw new InvalidDataException($"Keyer '{keyer.Id}' requires SerialPort.");
+            if (keyer.AllowWssBridge && !keyer.Transport.Equals("Tcp", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Keyer '{keyer.Id}' AllowWssBridge requires a TCP transport.");
         }
+        if (Keyers.Count(item => item.Enabled && item.AllowWssBridge) > 1)
+            throw new InvalidDataException("Only one enabled keyer may set AllowWssBridge.");
         if (Keyers.Select(keyer => keyer.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Keyers.Count)
             throw new InvalidDataException("Keyer IDs must be unique.");
+        foreach (StationRelaySwitch relaySwitch in RelaySwitches.Where(item => item.Enabled))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(relaySwitch.Id);
+            ArgumentException.ThrowIfNullOrWhiteSpace(relaySwitch.DisplayName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(relaySwitch.Host);
+            if (relaySwitch.Port is < 1 or > 65535)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' requires a valid TCP port.");
+            if (relaySwitch.PollIntervalMilliseconds is < 250 or > 60000)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' polling interval must be between 250 and 60000 ms.");
+            if (relaySwitch.ReconnectDelayMilliseconds is < 250 or > 60000)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' reconnect delay must be between 250 and 60000 ms.");
+            if (relaySwitch.ResponseTimeoutMilliseconds is < 250 or > 30000)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' response timeout must be between 250 and 30000 ms.");
+            foreach (StationRelay relay in relaySwitch.Relays)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(relay.Caption);
+                if (!relay.Mode.Equals("Latch", StringComparison.OrdinalIgnoreCase) &&
+                    !relay.Mode.Equals("Pulse", StringComparison.OrdinalIgnoreCase) &&
+                    !relay.Mode.Equals("Macro", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' button mode must be Latch, Pulse, or Macro.");
+                if (relay.Mode.Equals("Macro", StringComparison.OrdinalIgnoreCase))
+                {
+                    int macroNumber = relay.MacroNumber ?? relay.Number;
+                    if (macroNumber is < 1 or > 10)
+                        throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' macro numbers must be between 1 and 10.");
+                }
+                else if (relay.Number is < 1 or > 8)
+                    throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' physical relay numbers must be between 1 and 8.");
+            }
+            StationRelay[] physicalRelays = relaySwitch.Relays.Where(relay =>
+                !relay.Mode.Equals("Macro", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (physicalRelays.Select(relay => relay.Number).Distinct().Count() != physicalRelays.Length)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' physical relay numbers must be unique.");
+            StationRelay[] macros = relaySwitch.Relays.Where(relay =>
+                relay.Mode.Equals("Macro", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (macros.Select(relay => relay.MacroNumber ?? relay.Number).Distinct().Count() != macros.Length)
+                throw new InvalidDataException($"Relay switch '{relaySwitch.Id}' macro numbers must be unique.");
+        }
+        if (RelaySwitches.Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != RelaySwitches.Count)
+            throw new InvalidDataException("Relay switch IDs must be unique.");
     }
 }
 
@@ -269,6 +314,7 @@ public sealed class StationKeyer
     public bool Enabled { get; set; } = true;
     public bool AutoConnect { get; set; } = true;
     public bool AllowControl { get; set; } = true;
+    public bool AllowWssBridge { get; set; }
     public string ModelId { get; set; } = "k1el.winkey";
     public string Transport { get; set; } = "Tcp";
     public string? SerialPort { get; set; }
@@ -285,6 +331,32 @@ public sealed class StationKeyer
     public int FirstExtensionMilliseconds { get; set; }
     public int ResponseTimeoutMilliseconds { get; set; } = 2000;
     public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class StationRelaySwitch
+{
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "Relay Switch";
+    public bool Enabled { get; set; } = true;
+    public bool AutoConnect { get; set; } = true;
+    public string Host { get; set; } = "127.0.0.1";
+    public int Port { get; set; } = 5000;
+    public int PollIntervalMilliseconds { get; set; } = 1000;
+    public int ReconnectDelayMilliseconds { get; set; } = 3000;
+    public int ResponseTimeoutMilliseconds { get; set; } = 2000;
+    public bool ShowAllOff { get; set; }
+    public bool AllOffRequireConfirmation { get; set; } = true;
+    public List<StationRelay> Relays { get; set; } = [];
+}
+
+public sealed class StationRelay
+{
+    public int Number { get; set; }
+    public int? MacroNumber { get; set; }
+    public string Caption { get; set; } = "Relay";
+    public string Mode { get; set; } = "Latch";
+    public bool RequireConfirmation { get; set; }
+    public string? ConfirmationMessage { get; set; }
 }
 
 public sealed class StationRemoteFrequencyPolicy

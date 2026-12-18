@@ -202,6 +202,22 @@ body.modal-open { overflow: hidden }
 .layout-editing .layout-size-label { display: block }
 .operator-vfo-card { margin: 0 }
 .operator-dashboard > .operator-spectrum-card { margin-top: 0; height: auto; align-self: stretch }
+.relay-switch-card { display: flex; flex-direction: column; gap: 14px }
+.relay-switch-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px }
+.relay-output { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid #28394b; background: #101923; color: #a9bacb }
+.relay-output span { overflow: hidden; text-overflow: ellipsis }
+.relay-output strong { flex: 0 0 auto; color: #8194a8; font-size: 11px }
+.relay-output.on { border-color: #168a60; background: #0c2b22; color: #ddfff3 }
+.relay-output.on strong { color: #53e9ad }
+.relay-output.pulse { border-color: #267c91; color: #d8faff }
+.relay-output.pulse strong { color: #59dced }
+.relay-output.macro { border-color: #6d55a7; color: #eee7ff }
+.relay-output.macro strong { color: #bca3ff }
+.relay-output.pending { border-color: #b6822f; box-shadow: inset 0 0 0 1px #b6822f55 }
+.relay-output.pending strong { color: #ffbd51 }
+.relay-switch-footer { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #7f93a8; font-size: 11px; letter-spacing: .06em }
+.relay-switch-footer .warning { color: #ffb548 }
+.relay-all-off { border-color: #7e343d; color: #ff9aa6 }
 .operator-card { border: 1px solid #26323d; border-radius: 12px; background: #11171d; padding: 18px; box-shadow: inset 0 1px #ffffff08 }
 .operator-card-heading { display: flex; justify-content: space-between; color: #748291; font-size: 10px; letter-spacing: .13em }
 .operator-card-heading strong { color: #a9b6c2 }

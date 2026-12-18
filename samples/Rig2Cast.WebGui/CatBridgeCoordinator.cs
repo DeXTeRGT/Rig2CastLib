@@ -1,284 +1,238 @@
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Rig2Cast.WebGui;
 
-public sealed record CatBridgeStart(string SessionId, string Ticket, int TicketExpiresInSeconds);
-public sealed record CatBridgeStatus(string SessionId, string State, bool DxLogConnected, DateTimeOffset LeaseExpiresAt);
+public sealed record StationBridgeStart(string SessionId, string Ticket, int TicketExpiresInSeconds, IReadOnlyList<string> Services);
+public sealed record StationBridgeServiceStatus(string Service, string State, string? Error = null);
+public sealed record StationBridgeStatus(string SessionId, string State, IReadOnlyList<StationBridgeServiceStatus> Services, DateTimeOffset LeaseExpiresAt);
 
-public sealed class CatBridgeCoordinator(
-    StationConfiguration station,
-    TimeProvider timeProvider,
-    ILogger<CatBridgeCoordinator> logger) : BackgroundService
+public sealed class StationBridgeCoordinator(StationConfiguration station, TimeProvider clock,
+    ILogger<StationBridgeCoordinator> logger) : BackgroundService
 {
-    private static readonly Action<ILogger, string, Exception?> SessionCreated =
-        LoggerMessage.Define<string>(LogLevel.Information, new EventId(4100, nameof(SessionCreated)),
-            "CAT bridge session {SessionId} created");
-    private static readonly Action<ILogger, string, Exception?> SessionStopped =
-        LoggerMessage.Define<string>(LogLevel.Information, new EventId(4101, nameof(SessionStopped)),
-            "CAT bridge session {SessionId} stopped");
-    private static readonly Action<ILogger, string, string, int?, Exception?> SessionConnected =
-        LoggerMessage.Define<string, string, int?>(LogLevel.Information,
-            new EventId(4102, nameof(SessionConnected)),
-            "CAT bridge session {SessionId} connected to {Host}:{Port}");
-    private static readonly Action<ILogger, string, Exception?> SessionFailed =
-        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(4103, nameof(SessionFailed)),
-            "CAT bridge session {SessionId} failed");
-    private static readonly Action<ILogger, string, Exception?> SessionDisconnected =
-        LoggerMessage.Define<string>(LogLevel.Information, new EventId(4104, nameof(SessionDisconnected)),
-            "CAT bridge session {SessionId} disconnected");
-    private static readonly Action<ILogger, string, Exception?> SessionExpired =
-        LoggerMessage.Define<string>(LogLevel.Information, new EventId(4105, nameof(SessionExpired)),
-            "CAT bridge session {SessionId} expired after its page lease ended");
-    private static readonly TimeSpan TicketLifetime = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan LeaseLifetime = TimeSpan.FromSeconds(15);
-    private const int MaximumWebSocketMessageBytes = 64 * 1024;
+    private static readonly TimeSpan TicketLifetime = TimeSpan.FromSeconds(30), LeaseLifetime = TimeSpan.FromSeconds(15);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly Action<ILogger, string, string, Exception?> Created =
+        LoggerMessage.Define<string, string>(LogLevel.Information, new EventId(4200, nameof(Created)),
+            "Station Bridge {SessionId} created for {Services}");
+    private static readonly Action<ILogger, string, Exception?> Failed =
+        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(4201, nameof(Failed)),
+            "Station Bridge {SessionId} failed");
     private readonly object _gate = new();
-    private readonly Dictionary<string, BridgeSession> _sessions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _ticketSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Session> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _tickets = new(StringComparer.Ordinal);
+    private CancellationToken _stopping;
 
-    public CatBridgeStart Start(string ownerId, string clientId)
+    public StationBridgeStart Start(string owner, string client, bool allowCat, bool allowKeyer,
+        CancellationToken ownership)
     {
-        if (!station.Radio.AllowWssCat)
-            throw new InvalidOperationException("The CAT bridge is disabled for this station.");
-
-        DateTimeOffset now = timeProvider.GetUtcNow();
-        string sessionId = Guid.NewGuid().ToString("N");
-        string ticket = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        string ticketHash = Hash(ticket);
-        var session = new BridgeSession(sessionId, ownerId, clientId, ticketHash,
-            now.Add(TicketLifetime), now.Add(LeaseLifetime));
-
+        Dictionary<string, Target> targets = Targets(allowCat, allowKeyer);
+        if (targets.Count == 0) throw new InvalidOperationException("No Station Bridge services are enabled and authorized.");
+        DateTimeOffset now = clock.GetUtcNow();
+        string id = Guid.NewGuid().ToString("N"), ticket = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var value = new Session(id, owner, client, Hash(ticket), now.Add(TicketLifetime),
+            now.Add(TicketLifetime), targets, ownership);
         lock (_gate)
         {
-            RemoveExpiredLocked(now);
-            if (_sessions.Values.Any(item => !item.Cancellation.IsCancellationRequested))
-                throw new InvalidOperationException("A CAT bridge session is already active.");
-            _sessions.Add(sessionId, session);
-            _ticketSessions.Add(ticketHash, sessionId);
+            ExpireLocked(now);
+            if (_sessions.Count != 0) throw new InvalidOperationException("A Station Bridge session is already active.");
+            _sessions.Add(id, value); _tickets.Add(value.TicketHash, id);
         }
-
-        SessionCreated(logger, sessionId, null);
-        return new CatBridgeStart(sessionId, ticket, (int)TicketLifetime.TotalSeconds);
+        Created(logger, id, string.Join(", ", targets.Keys), null);
+        return new(id, ticket, (int)TicketLifetime.TotalSeconds, targets.Keys.ToArray());
     }
 
-    public CatBridgeStatus Heartbeat(string sessionId, string ownerId, string clientId)
-    {
-        lock (_gate)
-        {
-            BridgeSession session = RequireOwnedLocked(sessionId, ownerId, clientId);
-            session.LeaseExpiresAt = timeProvider.GetUtcNow().Add(LeaseLifetime);
-            return Status(session);
-        }
-    }
+    public StationBridgeStatus Heartbeat(string id, string owner, string client)
+    { lock (_gate) { Session s = Owned(id, owner, client); s.LeaseExpiresAt = clock.GetUtcNow().Add(LeaseLifetime); return Status(s); } }
+    public StationBridgeStatus GetStatus(string id, string owner, string client)
+    { lock (_gate) return Status(Owned(id, owner, client)); }
+    public void Stop(string id, string owner, string client)
+    { Session s; lock (_gate) { s = Owned(id, owner, client); RemoveLocked(s); } s.Stop.Cancel(); }
 
-    public CatBridgeStatus GetStatus(string sessionId, string ownerId, string clientId)
-    {
-        lock (_gate) return Status(RequireOwnedLocked(sessionId, ownerId, clientId));
-    }
-
-    public void Stop(string sessionId, string ownerId, string clientId)
-    {
-        BridgeSession session;
-        lock (_gate)
-        {
-            session = RequireOwnedLocked(sessionId, ownerId, clientId);
-            RemoveLocked(session);
-        }
-        session.Cancellation.Cancel();
-        SessionStopped(logger, sessionId, null);
-    }
-
-    public bool TryConsumeTicket(string ticket, out string sessionId)
+    public bool TryConsumeTicket(string ticket, out string id)
     {
         string hash = Hash(ticket);
         lock (_gate)
         {
-            if (!_ticketSessions.Remove(hash, out sessionId!)) return false;
-            if (!_sessions.TryGetValue(sessionId, out BridgeSession? session) ||
-                session.TicketHash != hash || session.TicketExpiresAt < timeProvider.GetUtcNow() ||
-                session.Cancellation.IsCancellationRequested)
-                return false;
-            session.TicketConsumed = true;
-            session.State = "waiting-for-dxlog";
-            return true;
+            if (!_tickets.Remove(hash, out id!)) return false;
+            if (!_sessions.TryGetValue(id, out Session? s) || s.TicketHash != hash ||
+                s.TicketExpiresAt < clock.GetUtcNow() || s.Stop.IsCancellationRequested) return false;
+            s.State = "connected"; return true;
         }
     }
 
-    public async Task RunTunnelAsync(string sessionId, WebSocket socket, CancellationToken requestAborted)
+    public async Task RunTunnelAsync(string id, WebSocket socket, CancellationToken aborted)
     {
-        BridgeSession session;
+        Session session;
         lock (_gate)
         {
-            if (!_sessions.TryGetValue(sessionId, out session!) || session.SocketAttached)
-                throw new InvalidOperationException("The CAT bridge session is no longer available.");
+            if (!_sessions.TryGetValue(id, out session!) || session.SocketAttached)
+                throw new InvalidOperationException("The Station Bridge session is no longer available.");
             session.SocketAttached = true;
-            session.State = "connecting-cat-server";
         }
-
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-            requestAborted, session.Cancellation.Token, StoppingToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(aborted, session.Stop.Token, _stopping);
+        using var sendLock = new SemaphoreSlim(1, 1);
         try
         {
-            using var tcp = new TcpClient();
-            await tcp.ConnectAsync(station.Radio.TcpHost!, station.Radio.TcpPort!.Value, linked.Token);
-            using NetworkStream stream = tcp.GetStream();
-            lock (_gate)
+            await SendText(socket, sendLock, JsonSerializer.Serialize(new { type = "hello", services = session.Targets.Keys }), linked.Token);
+            byte[] buffer = new byte[65537];
+            while (socket.State == WebSocketState.Open && !linked.IsCancellationRequested)
             {
-                session.State = "waiting-for-dxlog";
+                WebSocketReceiveResult result = await socket.ReceiveAsync(buffer, linked.Token);
+                if (result.MessageType == WebSocketMessageType.Close) break;
+                if (!result.EndOfMessage) throw new InvalidDataException("Station Bridge messages must not be fragmented.");
+                if (result.MessageType == WebSocketMessageType.Text)
+                {
+                    Command? command = JsonSerializer.Deserialize<Command>(buffer.AsSpan(0, result.Count), JsonOptions);
+                    if (command is null || !session.Targets.TryGetValue(command.Service, out Target? target))
+                        throw new InvalidDataException("Invalid Station Bridge control message.");
+                    if (command.Type.Equals("connect", StringComparison.OrdinalIgnoreCase))
+                        await Connect(target, socket, sendLock, linked.Token);
+                    else if (command.Type.Equals("disconnect", StringComparison.OrdinalIgnoreCase)) Disconnect(target);
+                    else throw new InvalidDataException("Unknown Station Bridge control message.");
+                    continue;
+                }
+                if (result.MessageType != WebSocketMessageType.Binary || result.Count < 1)
+                    throw new InvalidDataException("Invalid Station Bridge data message.");
+                Target destination = session.Targets.Values.FirstOrDefault(x => x.Channel == buffer[0])
+                    ?? throw new InvalidDataException("Unknown Station Bridge channel.");
+                NetworkStream? stream = destination.GetStream();
+                if (stream is not null && result.Count > 1) await stream.WriteAsync(buffer.AsMemory(1, result.Count - 1), linked.Token);
             }
-            SessionConnected(logger, sessionId, station.Radio.TcpHost!, station.Radio.TcpPort, null);
-
-            Task upstream = CopyWebSocketToStreamAsync(session, socket, stream, linked.Token);
-            Task downstream = CopyStreamToWebSocketAsync(stream, socket, linked.Token);
-            await Task.WhenAny(upstream, downstream);
-            linked.Cancel();
-            try { await Task.WhenAll(upstream, downstream); }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
-        catch (Exception error)
-        {
-            SessionFailed(logger, sessionId, error);
-            lock (_gate) session.State = "failed";
-        }
+        catch (Exception ex) { Failed(logger, id, ex); }
         finally
         {
             lock (_gate) RemoveLocked(session);
-            session.Cancellation.Cancel();
+            session.Stop.Cancel(); foreach (Target target in session.Targets.Values) target.Close();
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-            {
-                try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "CAT bridge stopped", CancellationToken.None); }
-                catch (WebSocketException) { }
-            }
-            SessionDisconnected(logger, sessionId, null);
+                try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Station Bridge stopped", CancellationToken.None); } catch { }
         }
     }
+
+    private static async Task Connect(Target target, WebSocket socket, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        if (target.HasClient) return;
+        target.State = "connecting"; target.Error = null;
+        TcpClient? tcp = null;
+        try
+        {
+            tcp = new TcpClient { NoDelay = true };
+            await tcp.ConnectAsync(target.Host, target.Port, ct);
+            NetworkStream stream = tcp.GetStream();
+            TcpClient attached = tcp;
+            if (!target.TryAttach(attached, stream)) { tcp.Dispose(); return; }
+            tcp = null;
+            target.State = "connected";
+            await SendStatus(socket, sendLock, target, ct);
+            _ = Relay(target, attached, stream, socket, sendLock, ct);
+        }
+        catch (Exception ex)
+        {
+            tcp?.Dispose();
+            target.Close(); target.State = "failed"; target.Error = ex.Message;
+            await SendStatus(socket, sendLock, target, ct);
+        }
+    }
+
+    private static async Task Relay(Target target, TcpClient client, NetworkStream stream,
+        WebSocket socket, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        byte[] buffer = new byte[8193]; buffer[0] = target.Channel;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                int count = await stream.ReadAsync(buffer.AsMemory(1), ct); if (count == 0) break;
+                await sendLock.WaitAsync(ct); try { await socket.SendAsync(buffer.AsMemory(0, count + 1), WebSocketMessageType.Binary, true, ct); } finally { sendLock.Release(); }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or WebSocketException or OperationCanceledException) { }
+        finally
+        {
+            if (target.Close(client))
+            {
+                target.State = "waiting-for-client"; target.Error = null;
+                if (!ct.IsCancellationRequested) try { await SendStatus(socket, sendLock, target, ct); } catch { }
+            }
+        }
+    }
+
+    private static void Disconnect(Target target) { target.Close(); target.State = "waiting-for-client"; target.Error = null; }
+    private static Task SendStatus(WebSocket ws, SemaphoreSlim gate, Target t, CancellationToken ct) =>
+        SendText(ws, gate, JsonSerializer.Serialize(new { type = "status", service = t.Name, state = t.State, error = t.Error }), ct);
+    private static async Task SendText(WebSocket ws, SemaphoreSlim gate, string text, CancellationToken ct)
+    { await gate.WaitAsync(ct); try { await ws.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct); } finally { gate.Release(); } }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        StoppingToken = stoppingToken;
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2), timeProvider);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        _stopping = stoppingToken; using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2), clock);
+        while (await timer.WaitForNextTickAsync(stoppingToken)) lock (_gate) ExpireLocked(clock.GetUtcNow());
+    }
+
+    private Dictionary<string, Target> Targets(bool cat, bool keyer)
+    {
+        var values = new Dictionary<string, Target>(StringComparer.OrdinalIgnoreCase);
+        if (cat && station.Radio.AllowWssCat) values.Add("cat", new("cat", 1, station.Radio.TcpHost!, station.Radio.TcpPort!.Value));
+        StationKeyer? wk = station.Keyers.SingleOrDefault(x => x.Enabled && x.AllowWssBridge);
+        if (keyer && wk is not null) values.Add("keyer", new("keyer", 2, wk.TcpHost!, wk.TcpPort!.Value));
+        return values;
+    }
+    private Session Owned(string id, string owner, string client) => _sessions.TryGetValue(id, out Session? s) && s.Owner == owner && s.Client == client
+        ? s : throw new UnauthorizedAccessException("The Station Bridge session is unavailable or belongs to another browser.");
+    private static StationBridgeStatus Status(Session s) => new(s.Id, s.State,
+        s.Targets.Values.Select(x => new StationBridgeServiceStatus(x.Name, x.State, x.Error)).ToArray(), s.LeaseExpiresAt);
+    private void ExpireLocked(DateTimeOffset now)
+    {
+        foreach (Session s in _sessions.Values.Where(x => !x.SocketAttached && x.LeaseExpiresAt < now).ToArray())
+        { RemoveLocked(s); s.Stop.Cancel(); }
+    }
+    private void RemoveLocked(Session s)
+    { _sessions.Remove(s.Id); _tickets.Remove(s.TicketHash); s.DetachOwnership(); }
+    private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private sealed record Command(string Type, string Service);
+    private sealed class Session
+    {
+        private readonly CancellationTokenRegistration _ownershipRegistration;
+        public Session(string id, string owner, string client, string hash, DateTimeOffset ticketAt,
+            DateTimeOffset leaseAt, Dictionary<string, Target> targets, CancellationToken ownership)
         {
-            List<BridgeSession> expired = [];
-            lock (_gate)
-            {
-                DateTimeOffset now = timeProvider.GetUtcNow();
-                expired.AddRange(_sessions.Values.Where(item => item.LeaseExpiresAt < now));
-                foreach (BridgeSession session in expired) RemoveLocked(session);
-            }
-            foreach (BridgeSession session in expired)
-            {
-                session.Cancellation.Cancel();
-                SessionExpired(logger, session.SessionId, null);
-            }
+            Id = id; Owner = owner; Client = client; TicketHash = hash; TicketExpiresAt = ticketAt;
+            LeaseExpiresAt = leaseAt; Targets = targets;
+            _ownershipRegistration = ownership.Register(
+                static state => ((CancellationTokenSource)state!).Cancel(), Stop);
         }
-    }
-
-    public override Task StopAsync(CancellationToken cancellationToken)
-    {
-        BridgeSession[] sessions;
-        lock (_gate)
-        {
-            sessions = _sessions.Values.ToArray();
-            _sessions.Clear();
-            _ticketSessions.Clear();
-        }
-        foreach (BridgeSession session in sessions) session.Cancellation.Cancel();
-        return base.StopAsync(cancellationToken);
-    }
-
-    private CancellationToken StoppingToken { get; set; }
-
-    private async Task CopyWebSocketToStreamAsync(BridgeSession session, WebSocket socket,
-        NetworkStream stream, CancellationToken ct)
-    {
-        byte[] buffer = new byte[8192];
-        int messageBytes = 0;
-        while (socket.State == WebSocketState.Open && !ct.IsCancellationRequested)
-        {
-            WebSocketReceiveResult result = await socket.ReceiveAsync(buffer, ct);
-            if (result.MessageType == WebSocketMessageType.Close) return;
-            if (result.MessageType == WebSocketMessageType.Text)
-            {
-                string message = System.Text.Encoding.UTF8.GetString(buffer, 0, result.Count);
-                if (!result.EndOfMessage || message != "DXLOG_CONNECTED")
-                    throw new InvalidDataException("The CAT bridge sent an invalid control message.");
-                lock (_gate)
-                {
-                    session.DxLogConnected = true;
-                    session.State = "connected";
-                }
-                messageBytes = 0;
-                continue;
-            }
-            if (result.MessageType != WebSocketMessageType.Binary)
-                throw new InvalidDataException("The CAT bridge accepts binary WebSocket messages only.");
-            messageBytes += result.Count;
-            if (messageBytes > MaximumWebSocketMessageBytes)
-                throw new InvalidDataException("The CAT bridge WebSocket message is too large.");
-            if (result.Count > 0) await stream.WriteAsync(buffer.AsMemory(0, result.Count), ct);
-            if (result.EndOfMessage) messageBytes = 0;
-        }
-    }
-
-    private static async Task CopyStreamToWebSocketAsync(NetworkStream stream, WebSocket socket, CancellationToken ct)
-    {
-        byte[] buffer = new byte[8192];
-        while (socket.State == WebSocketState.Open && !ct.IsCancellationRequested)
-        {
-            int count = await stream.ReadAsync(buffer, ct);
-            if (count == 0) return;
-            await socket.SendAsync(buffer.AsMemory(0, count), WebSocketMessageType.Binary, true, ct);
-        }
-    }
-
-    private BridgeSession RequireOwnedLocked(string sessionId, string ownerId, string clientId)
-    {
-        if (!_sessions.TryGetValue(sessionId, out BridgeSession? session))
-            throw new KeyNotFoundException("The CAT bridge session was not found.");
-        if (session.OwnerId != ownerId || session.ClientId != clientId)
-            throw new UnauthorizedAccessException("The CAT bridge session belongs to another browser.");
-        return session;
-    }
-
-    private static CatBridgeStatus Status(BridgeSession session) =>
-        new(session.SessionId, session.State, session.DxLogConnected, session.LeaseExpiresAt);
-
-    private void RemoveExpiredLocked(DateTimeOffset now)
-    {
-        foreach (BridgeSession session in _sessions.Values.Where(item => item.LeaseExpiresAt < now).ToArray())
-        {
-            RemoveLocked(session);
-            session.Cancellation.Cancel();
-        }
-    }
-
-    private void RemoveLocked(BridgeSession session)
-    {
-        _sessions.Remove(session.SessionId);
-        _ticketSessions.Remove(session.TicketHash);
-    }
-
-    private static string Hash(string value) =>
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
-
-    private sealed class BridgeSession(string sessionId, string ownerId, string clientId,
-        string ticketHash, DateTimeOffset ticketExpiresAt, DateTimeOffset leaseExpiresAt)
-    {
-        public string SessionId { get; } = sessionId;
-        public string OwnerId { get; } = ownerId;
-        public string ClientId { get; } = clientId;
-        public string TicketHash { get; } = ticketHash;
-        public DateTimeOffset TicketExpiresAt { get; } = ticketExpiresAt;
-        public DateTimeOffset LeaseExpiresAt { get; set; } = leaseExpiresAt;
-        public CancellationTokenSource Cancellation { get; } = new();
-        public bool TicketConsumed { get; set; }
-        public bool SocketAttached { get; set; }
-        public bool DxLogConnected { get; set; }
+        public string Id { get; } public string Owner { get; } public string Client { get; }
+        public string TicketHash { get; } public DateTimeOffset TicketExpiresAt { get; }
+        public DateTimeOffset LeaseExpiresAt { get; set; } public Dictionary<string, Target> Targets { get; }
+        public CancellationTokenSource Stop { get; } = new(); public bool SocketAttached { get; set; }
         public string State { get; set; } = "waiting-for-bridge";
+        public void DetachOwnership() => _ownershipRegistration.Dispose();
+    }
+    private sealed class Target(string name, byte channel, string host, int port)
+    {
+        public string Name { get; } = name; public byte Channel { get; } = channel; public string Host { get; } = host; public int Port { get; } = port;
+        private readonly object _connectionGate = new();
+        private TcpClient? _client; private NetworkStream? _stream;
+        public string State = "waiting-for-client"; public string? Error;
+        public bool HasClient { get { lock (_connectionGate) return _client is not null; } }
+        public NetworkStream? GetStream() { lock (_connectionGate) return _stream; }
+        public bool TryAttach(TcpClient client, NetworkStream stream)
+        { lock (_connectionGate) { if (_client is not null) return false; _client = client; _stream = stream; return true; } }
+        public bool Close(TcpClient? expected = null)
+        {
+            TcpClient? removed;
+            lock (_connectionGate)
+            {
+                if (expected is not null && !ReferenceEquals(_client, expected)) return false;
+                removed = _client; _client = null; _stream = null;
+            }
+            removed?.Dispose(); return true;
+        }
     }
 }

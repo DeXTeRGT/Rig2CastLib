@@ -1,9 +1,9 @@
 
-  #define MyAppName "Rig2Cast Bridge"
-  #define MyAppVersion "1.0"
+  #define MyAppName "Rig2Cast Station Bridge"
+  #define MyAppVersion "1.2"
   #define MyAppPublisher "Rig2Cast YO3HEX"
   #define MyAppURL "https://www.rig2cast.com/"
-  #define MyAppExeName "Rig2CastBridge.exe"
+  #define MyAppExeName "Rig2Cast.StationBridge.Windows.exe"
 
   [Setup]
   AppId={{847AA341-0374-445E-B996-8A3C8F603403}
@@ -36,7 +36,7 @@
   Name: "english"; MessagesFile: "compiler:Default.isl"
 
   [Files]
-  Source: "C:\HAM_RADIO\PROJECTS\HAMLIB_PORT\Rig2Cast\samples\Rig2Cast.CatBridge.Windows\bin\Release\net8.0-windows\win-x64\publish\{#MyAppExeName}"; \
+  Source: "C:\HAM_RADIO\PROJECTS\HAMLIB_PORT\Rig2Cast\samples\Rig2Cast.CatBridge.Windows\bin\Release\net10.0-windows\win-x64\publish\{#MyAppExeName}"; \
       DestDir: "{app}"; \
       Flags: ignoreversion
 
@@ -49,26 +49,26 @@
 
   [Registry]
   Root: HKCU; \
-      Subkey: "Software\Classes\rig2cast-cat"; \
+      Subkey: "Software\Classes\rig2cast-bridge"; \
       ValueType: string; \
       ValueName: ""; \
-      ValueData: "URL:Rig2Cast CAT Bridge"; \
+      ValueData: "URL:Rig2Cast Station Bridge"; \
       Flags: uninsdeletekey
 
   Root: HKCU; \
-      Subkey: "Software\Classes\rig2cast-cat"; \
+      Subkey: "Software\Classes\rig2cast-bridge"; \
       ValueType: string; \
       ValueName: "URL Protocol"; \
       ValueData: ""
 
   Root: HKCU; \
-      Subkey: "Software\Classes\rig2cast-cat\DefaultIcon"; \
+      Subkey: "Software\Classes\rig2cast-bridge\DefaultIcon"; \
       ValueType: string; \
       ValueName: ""; \
       ValueData: """{app}\{#MyAppExeName}"",0"
 
   Root: HKCU; \
-      Subkey: "Software\Classes\rig2cast-cat\shell\open\command"; \
+      Subkey: "Software\Classes\rig2cast-bridge\shell\open\command"; \
       ValueType: string; \
       ValueName: ""; \
       ValueData: """{app}\{#MyAppExeName}"" ""%1"""

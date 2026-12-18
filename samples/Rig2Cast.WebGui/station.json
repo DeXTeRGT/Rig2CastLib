@@ -29,6 +29,7 @@
       "Enabled": true,
       "AutoConnect": true,
       "AllowControl": true,
+      "AllowWssBridge": true,
       "ModelId": "k1el.winkey",
       "Transport": "Tcp",
       "TcpHost": "192.168.0.68",
@@ -57,6 +58,71 @@
     "MinimumLevel": 60,
     "MaximumLevel": 170
   },
+
+  "RelaySwitches": [
+    {
+      "Id": "station-switch",
+      "DisplayName": "Station Switching",
+      "Enabled": true,
+      "AutoConnect": true,
+      "Host": "192.168.0.57",
+      "Port": 12100,
+      "PollIntervalMilliseconds": 1000,
+      "ReconnectDelayMilliseconds": 3000,
+      "ResponseTimeoutMilliseconds": 2000,
+      "ShowAllOff": true,
+      "AllOffRequireConfirmation": true,
+      "Relays": [
+        {
+          "Number": 1,
+		  "MacroNumber": 1,
+          "Caption": "Antenna 1",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 2,
+		  "MacroNumber": 2,
+          "Caption": "Antenna 2",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 3,
+		  "MacroNumber": 3,
+          "Caption": "Antenna 3",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 4,
+		  "MacroNumber": 4,
+          "Caption": "Antenna 4",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 5,
+          "Caption": "Antenna 5",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        },
+        {
+          "Number": 6,
+          "Caption": "RX antenna",
+          "Mode": "Latch",
+          "RequireConfirmation": false,
+          "ConfirmationMessage": "Confirm that the amplifier is not transmitting before changing antennas."
+        }
+      ]
+    }
+  ]
+,
   "Audio": {
     "Host": "192.168.0.68",
     "ServerTxPort": 6001,

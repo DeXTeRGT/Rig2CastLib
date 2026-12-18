@@ -1,7 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
-namespace Rig2Cast.CatBridge.Windows;
+namespace Rig2Cast.StationBridge.Windows;
 
 internal static class AppIcon
 {

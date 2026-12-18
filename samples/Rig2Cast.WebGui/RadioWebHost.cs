@@ -88,6 +88,8 @@ public sealed class RadioWebHost : IAsyncDisposable
                         _station.Radio.AllowPowerControl &&
                         _station.Radio.ModelId.Equals(Ftdx10CatProfile.ModelId, StringComparison.OrdinalIgnoreCase),
                     catBridgeAvailable = _station.Radio.AllowWssCat,
+                    keyerBridgeAvailable = _station.Keyers.Any(item => item.Enabled && item.AllowWssBridge),
+                    keyerBridgeId = _station.Keyers.SingleOrDefault(item => item.Enabled && item.AllowWssBridge)?.Id,
                     remoteFrequencyRanges = _station.RemoteFrequencyPolicy.AllowedRanges,
                     presentation = _station.Presentation
                 } : null
@@ -436,6 +438,17 @@ public sealed class RadioWebHost : IAsyncDisposable
                 if (entry.Attachments.TryGetValue(clientId, out ClientAttachment? attachment))
                     return attachment.Session.GetSnapshotAsync(ct);
             throw new UnauthorizedAccessException("This browser is not attached to the station radio.");
+        }
+        finally { _registryGate.Release(); }
+    }
+
+    public bool IsBrowserPttActive(string clientId)
+    {
+        _registryGate.Wait();
+        try
+        {
+            return _radios.Values.Any(entry => entry.Attachments.TryGetValue(clientId, out ClientAttachment? attachment) &&
+                attachment.TransmitLease is { } lease && lease.ExpiresAt > DateTimeOffset.UtcNow);
         }
         finally { _registryGate.Release(); }
     }

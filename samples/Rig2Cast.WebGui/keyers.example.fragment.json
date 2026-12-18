@@ -6,6 +6,7 @@
       "Enabled": true,
       "AutoConnect": true,
       "AllowControl": true,
+      "AllowWssBridge": false,
       "ModelId": "k1el.winkey",
       "Transport": "Tcp",
       "TcpHost": "192.168.1.120",

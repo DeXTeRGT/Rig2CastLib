@@ -25,8 +25,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<UserAuthenticationService>();
 builder.Services.AddSingleton<PermissionAuthorizationService>();
 builder.Services.AddSingleton<StationSessionCoordinator>();
-builder.Services.AddSingleton<CatBridgeCoordinator>();
-builder.Services.AddHostedService(provider => provider.GetRequiredService<CatBridgeCoordinator>());
+builder.Services.AddSingleton<StationBridgeCoordinator>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<StationBridgeCoordinator>());
 builder.Services.AddHostedService<UserDatabaseStartupService>();
 builder.Services.AddSingleton<RadioWebHost>();
 builder.Services.AddHostedService<StationStartupService>();
@@ -34,6 +34,8 @@ builder.Services.AddSingleton<RotatorWebHost>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<RotatorWebHost>());
 builder.Services.AddSingleton<KeyerWebHost>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<KeyerWebHost>());
+builder.Services.AddSingleton<RelaySwitchWebHost>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<RelaySwitchWebHost>());
 builder.Services.AddSingleton<GhostLinkAudioCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<GhostLinkAudioCoordinator>());
 builder.Services.AddSingleton<SpectrumStreamService>();
@@ -199,38 +201,40 @@ api.MapDelete("/admin/users/{id}", async (string id, HttpContext context, UserDa
     return Results.NoContent();
 });
 api.MapGet("/status", (RadioWebHost host) => host.GetStatus()).RequireRigAuthentication();
-api.MapPost("/cat-bridge/start", async (HttpContext context, PermissionAuthorizationService authorization,
-    CatBridgeCoordinator bridge, UserDatabase database, CancellationToken ct) =>
+api.MapPost("/station-bridge/start", async (HttpContext context, PermissionAuthorizationService authorization,
+    StationSessionCoordinator sessions, StationConfiguration config,
+    StationBridgeCoordinator bridge, UserDatabase database, CancellationToken ct) =>
 {
-    AuthenticatedUser? user = await authorization.RequireAsync(
-        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
-    CatBridgeStart result = bridge.Start(user?.Id ?? "anonymous", ApiClientIdentity.Require(context));
-    await database.WriteAuditAsync("cat.bridge.start", "allowed", user?.Id, user?.Username,
+    AuthenticatedUser? user = await authorization.AuthenticateAsync(context, ct);
+    string clientId = ApiClientIdentity.Require(context);
+    CancellationToken ownership = sessions.RequireOwner(user, clientId);
+    bool cat = config.Radio.AllowWssCat && (user is null || PermissionAuthorizationService.IsAllowed(user.Permissions, PermissionCatalog.Keys.CatBridge));
+    StationKeyer? keyer = config.Keyers.SingleOrDefault(item => item.Enabled && item.AllowWssBridge);
+    bool winkey = keyer is not null && (user is null || PermissionAuthorizationService.IsAllowed(user.Permissions, PermissionCatalog.Keys.KeyerBridge, keyer.Id));
+    StationBridgeStart result = bridge.Start(user?.Id ?? "anonymous", clientId, cat, winkey, ownership);
+    await database.WriteAuditAsync("station.bridge.start", "allowed", user?.Id, user?.Username,
         result.SessionId, context.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
     return Results.Ok(result);
 });
-api.MapPost("/cat-bridge/{sessionId}/heartbeat", async (string sessionId, HttpContext context,
-    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, CancellationToken ct) =>
+api.MapPost("/station-bridge/{sessionId}/heartbeat", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, StationBridgeCoordinator bridge, CancellationToken ct) =>
 {
-    AuthenticatedUser? user = await authorization.RequireAsync(
-        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    AuthenticatedUser? user = await authorization.AuthenticateAsync(context, ct);
     return Results.Ok(bridge.Heartbeat(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context)));
 });
-api.MapGet("/cat-bridge/{sessionId}/status", async (string sessionId, HttpContext context,
-    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, CancellationToken ct) =>
+api.MapGet("/station-bridge/{sessionId}/status", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, StationBridgeCoordinator bridge, CancellationToken ct) =>
 {
-    AuthenticatedUser? user = await authorization.RequireAsync(
-        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    AuthenticatedUser? user = await authorization.AuthenticateAsync(context, ct);
     return Results.Ok(bridge.GetStatus(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context)));
 });
-api.MapDelete("/cat-bridge/{sessionId}", async (string sessionId, HttpContext context,
-    PermissionAuthorizationService authorization, CatBridgeCoordinator bridge, UserDatabase database,
+api.MapDelete("/station-bridge/{sessionId}", async (string sessionId, HttpContext context,
+    PermissionAuthorizationService authorization, StationBridgeCoordinator bridge, UserDatabase database,
     CancellationToken ct) =>
 {
-    AuthenticatedUser? user = await authorization.RequireAsync(
-        context, PermissionCatalog.Keys.CatBridge, cancellationToken: ct);
+    AuthenticatedUser? user = await authorization.AuthenticateAsync(context, ct);
     bridge.Stop(sessionId, user?.Id ?? "anonymous", ApiClientIdentity.Require(context));
-    await database.WriteAuditAsync("cat.bridge.stop", "allowed", user?.Id, user?.Username,
+    await database.WriteAuditAsync("station.bridge.stop", "allowed", user?.Id, user?.Username,
         sessionId, context.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
     return Results.NoContent();
 });
@@ -313,6 +317,43 @@ api.MapPost("/keyers/{id}/send", async (string id, KeyerSendRequest body, HttpCo
 api.MapPost("/keyers/{id}/abort", async (string id, KeyerWebHost host, CancellationToken ct) =>
 { await host.AbortAsync(id, ct); return Results.NoContent(); })
     .RequireRigPermission(PermissionCatalog.Keys.KeyerAbort, "id").RequireStationOwner();
+api.MapGet("/relay-switches", async (HttpContext context, RelaySwitchWebHost host,
+    PermissionAuthorizationService authorization, CancellationToken ct) =>
+{
+    AuthenticatedUser? user = await authorization.AuthenticateAsync(context, ct);
+    return host.GetSwitches().Where(item => user is null || PermissionAuthorizationService.IsAllowed(
+        user.Permissions, PermissionCatalog.Keys.RelaySwitchView, item.Id));
+}).RequireRigAuthentication();
+api.MapGet("/relay-switches/{id}", (string id, RelaySwitchWebHost host) => host.GetSwitch(id))
+    .RequireRigPermission(PermissionCatalog.Keys.RelaySwitchView, "id");
+api.MapPut("/relay-switches/{id}/relays/{number:int}", async (string id, int number, BoolValue body,
+    HttpContext context, RelaySwitchWebHost host, RadioWebHost radio, CancellationToken ct) =>
+{
+    string clientId = ApiClientIdentity.Require(context);
+    await host.SetRelayAsync(id, number, body.Value, () => radio.IsBrowserPttActive(clientId), ct);
+    return Results.NoContent();
+}).RequireRigPermission(PermissionCatalog.Keys.RelaySwitchControl, "id").RequireStationOwner();
+api.MapPost("/relay-switches/{id}/relays/{number:int}/pulse", async (string id, int number,
+    HttpContext context, RelaySwitchWebHost host, RadioWebHost radio, CancellationToken ct) =>
+{
+    string clientId = ApiClientIdentity.Require(context);
+    await host.PulseAsync(id, number, () => radio.IsBrowserPttActive(clientId), ct);
+    return Results.NoContent();
+}).RequireRigPermission(PermissionCatalog.Keys.RelaySwitchControl, "id").RequireStationOwner();
+api.MapPost("/relay-switches/{id}/macros/{number:int}", async (string id, int number,
+    HttpContext context, RelaySwitchWebHost host, RadioWebHost radio, CancellationToken ct) =>
+{
+    string clientId = ApiClientIdentity.Require(context);
+    await host.MacroAsync(id, number, () => radio.IsBrowserPttActive(clientId), ct);
+    return Results.NoContent();
+}).RequireRigPermission(PermissionCatalog.Keys.RelaySwitchControl, "id").RequireStationOwner();
+api.MapPost("/relay-switches/{id}/all-off", async (string id, HttpContext context,
+    RelaySwitchWebHost host, RadioWebHost radio, CancellationToken ct) =>
+{
+    string clientId = ApiClientIdentity.Require(context);
+    await host.AllOffAsync(id, () => radio.IsBrowserPttActive(clientId), ct);
+    return Results.NoContent();
+}).RequireRigPermission(PermissionCatalog.Keys.RelaySwitchAllOff, "id").RequireStationOwner();
 api.MapPost("/radios/connect", async (ConnectRequest request, HttpContext context, RadioWebHost host,
     PermissionAuthorizationService authorization, StationSessionCoordinator sessions, CancellationToken ct) =>
 {
@@ -495,7 +536,7 @@ app.Map("/api/v1/spectrum/stream", async (HttpContext context, SpectrumStreamSer
     await spectrum.StreamAsync(socket, shutdown.Token);
 });
 
-app.Map("/api/v1/cat-bridge/connect", async (HttpContext context, CatBridgeCoordinator bridge,
+app.Map("/api/v1/station-bridge/connect", async (HttpContext context, StationBridgeCoordinator bridge,
     IHostApplicationLifetime lifetime) =>
 {
     if (!context.WebSockets.IsWebSocketRequest)

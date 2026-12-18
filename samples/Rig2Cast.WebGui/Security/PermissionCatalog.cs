@@ -13,6 +13,7 @@ public static class PermissionCatalog
         public const string RadioPowerOn = "radio.power.on";
         public const string RadioPowerOff = "radio.power.off";
         public const string CatBridge = "cat.bridge";
+        public const string KeyerBridge = "keyer.bridge";
         public const string SpectrumView = "spectrum.view";
         public const string SpectrumControl = "spectrum.control";
         public const string SpectrumSettings = "spectrum.settings";
@@ -42,6 +43,9 @@ public static class PermissionCatalog
         public const string KeyerSend = "keyer.send";
         public const string KeyerSpeed = "keyer.speed";
         public const string KeyerAbort = "keyer.abort";
+        public const string RelaySwitchView = "relay-switch.view";
+        public const string RelaySwitchControl = "relay-switch.control";
+        public const string RelaySwitchAllOff = "relay-switch.all-off";
         public const string UsersManage = "users.manage";
         public const string AuditView = "audit.view";
     }
@@ -55,6 +59,7 @@ public static class PermissionCatalog
         new(Keys.RadioPowerOn, "Physical power", "Power on the physical radio."),
         new(Keys.RadioPowerOff, "Physical power", "Power off the physical radio."),
         new(Keys.CatBridge, "CAT bridge", "Open an unrestricted raw CAT connection to the station."),
+        new(Keys.KeyerBridge, "Station bridge", "Open an unrestricted raw keyer connection.", true),
         new(Keys.SpectrumView, "Spectrum", "View spectrum and waterfall data."),
         new(Keys.SpectrumControl, "Spectrum", "Tune from the spectrum display."),
         new(Keys.SpectrumSettings, "Spectrum", "Change spectrum span and display levels."),
@@ -84,6 +89,9 @@ public static class PermissionCatalog
         new(Keys.KeyerSend, "CW keyers", "Send text and prosigns with a CW keyer.", true),
         new(Keys.KeyerSpeed, "CW keyers", "Change CW keying speed.", true),
         new(Keys.KeyerAbort, "CW keyers", "Immediately clear a CW keyer's transmit buffer.", true),
+        new(Keys.RelaySwitchView, "Relay switches", "View relay switch connection and output state.", true),
+        new(Keys.RelaySwitchControl, "Relay switches", "Operate configured latch and pulse relays.", true),
+        new(Keys.RelaySwitchAllOff, "Relay switches", "Turn off every output on a relay switch.", true),
         new(Keys.UsersManage, "Administration", "Create users and manage direct grants."),
         new(Keys.AuditView, "Administration", "View security audit history.")
     ];
